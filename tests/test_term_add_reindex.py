@@ -251,13 +251,27 @@ def test_no_index_yet_builds_it(db, mgr):
     assert w.full_builds() == 1 and sources(w) == ["rotorkamer"]
 
 
-def test_a_term_written_by_another_program_is_not_missed(win, mgr):
-    """Trados shares this database. Its term must not be lost by ours."""
-    mgr.add_term(win.other, "van buiten", "from outside", source_lang="nl", target_lang="en")
+def test_a_term_added_by_another_program_is_taken_in_too(win, mgr):
+    """Trados shares this database. On 28 Nov 2026 one term added there made
+    the next add here read all 41,819 terms: 5.4 s frozen."""
+    outside = mgr.add_term(win.other, "cilindrische paal", "cylindrical pile", source_lang="nl", target_lang="en")
     ours = mgr.add_term(win.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
     win._reindex_terms([ours])
-    assert win.full_builds() == 1
-    assert {"van buiten", "shearzone"} <= set(sources(win))
+    assert win.full_builds() == 0
+    assert win.loads == [([outside, ours], 2)]
+    assert {"cilindrische paal", "shearzone"} <= set(sources(win))
+    assert_equals_a_full_build(win)
+
+
+def test_a_term_changed_by_another_program_is_taken_in_too(win, mgr, db):
+    term = next(e["term_id"] for e in win.termbase_index if e["source_term"] == "additief")
+    db.cursor.execute("UPDATE termbase_terms SET target_term = 'admixture', "
+                      "modified_date = '2099-01-01 00:00:00' WHERE id = ?", (term,))
+    db.connection.commit()
+    ours = mgr.add_term(win.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
+    win._reindex_terms([ours])
+    assert win.full_builds() == 0
+    assert [e["target_term"] for e in win.termbase_index if e["term_id"] == term] == ["admixture"]
     assert_equals_a_full_build(win)
 
 
@@ -266,6 +280,19 @@ def test_a_deleted_term_goes_by_a_full_build(win, mgr):
     mgr.delete_term(term)
     win._reindex_terms([term])
     assert win.full_builds() == 1 and "additief" not in sources(win)
+
+
+def test_a_term_deleted_elsewhere_is_not_hidden_by_one_added_elsewhere(win, mgr):
+    """One gone and one new leave the count as it was; the deleted term
+    must still leave the index."""
+    term = next(e["term_id"] for e in win.termbase_index if e["source_term"] == "additief")
+    mgr.delete_term(term)
+    mgr.add_term(win.other, "van buiten", "from outside", source_lang="nl", target_lang="en")
+    ours = mgr.add_term(win.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
+    win._reindex_terms([ours])
+    assert win.full_builds() == 1
+    assert "additief" not in sources(win) and {"van buiten", "shearzone"} <= set(sources(win))
+    assert_equals_a_full_build(win)
 
 
 def test_a_new_termbase_since_the_last_build(win, mgr):
@@ -313,19 +340,43 @@ def test_too_many_terms_at_once_is_a_full_build(win, mgr):
     assert_equals_a_full_build(win)
 
 
-@pytest.mark.parametrize("previous, fresh, ids, expected", [
-    ((2, 2, 10, 10, "a"), (2, 2, 11, 11, "b"), [11], True),          # our one new term
-    ((2, 2, 10, 10, "a"), (2, 2, 12, 12, "b"), [11, 12], True),      # our two
-    ((2, 2, 10, 10, "a"), (2, 2, 10, 10, "b"), [7], True),           # an existing term changed
-    ((2, 2, 10, 10, "a"), (2, 2, 12, 12, "b"), [12], False),         # and one that is not ours
-    ((2, 2, 10, 10, "a"), (2, 2, 11, 12, "b"), [11], False),         # a higher id that is not ours
-    ((2, 2, 10, 10, "a"), (2, 2, 9, 10, "b"), [7], False),           # a term went
-    ((2, 2, 10, 10, "a"), (3, 3, 11, 11, "b"), [11], False),         # a termbase came
-    (None, (2, 2, 11, 11, "b"), [11], False),
-    ((2, 2, 10, 10, "a"), None, [11], False),
-])
-def test_is_the_change_just_our_terms(previous, fresh, ids, expected):
-    assert TermbasesMixin._only_these_terms_were_added(previous, fresh, ids) is expected
+def test_more_terms_from_another_program_than_is_worth_it(win, mgr, db):
+    db.cursor.executemany(
+        "INSERT INTO termbase_terms (termbase_id, source_term, target_term, source_lang, target_lang) "
+        "VALUES (?, ?, ?, 'nl', 'en')",
+        [(win.other, f"import {i:03d}", f"import {i:03d}") for i in range(200)])
+    db.connection.commit()
+    ours = mgr.add_term(win.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
+    win._reindex_terms([ours])                                # 201 changed
+    assert win.full_builds() == 1
+    assert len(win.termbase_index) == 3 + 201
+    assert win.db_manager.cursor.fetchall() == []             # nothing left behind on the cursor
+
+
+def test_when_what_changed_cannot_be_seen_everything_is_read(win, mgr, monkeypatch):
+    ours = mgr.add_term(win.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
+    real = win.db_manager
+
+    class Cursor:
+        def execute(self, sql, params=()):
+            if "modified_date > ?" in sql:
+                raise RuntimeError("database is locked")
+            return real.cursor.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(real.cursor, name)
+
+    win.db_manager = SimpleNamespace(cursor=Cursor(), connection=real.connection)
+    win._reindex_terms([ours])
+    assert any("Could not see which terms changed" in line for line in win.logged)
+    assert win.full_builds() == 1 and "shearzone" in sources(win)
+
+
+def test_without_a_snapshot_nothing_is_assumed(win):
+    snapshot = win._snapshot_termbase_db_state()
+    assert win._term_ids_changed_since(None, snapshot) is None
+    assert win._term_ids_changed_since(snapshot, None) is None
+    assert win._term_ids_changed_since(snapshot, snapshot) == set()
 
 
 # --- the size it is for -----------------------------------------------------

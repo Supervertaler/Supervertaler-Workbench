@@ -4525,23 +4525,30 @@ class TermbasesMixin:
         rest of the index stays as it is. A term that is gone, or in a
         termbase that is not active, just leaves the index.
 
+        Terms that another program added or changed since the index was
+        last brought up to date are taken in at the same time. Trados shares
+        this database, and one term added there used to turn the next add
+        here into a full build (5.4 s, seen on 28 Nov 2026).
+
         Falls back to a full build whenever it cannot be sure the result
-        would equal one: no index yet, the database changed in a way these
-        terms do not explain (another program wrote to it), or the terms
-        could not be read. Like the full build, main thread only.
+        would equal one: no index yet, a term was deleted or a termbase came
+        or went, too much changed, or the terms could not be read. Like the
+        full build, main thread only.
         """
-        ids = sorted({int(i) for i in (term_ids or []) if i})
+        ids = {int(i) for i in (term_ids or []) if i}
         if not ids:
             return
         if not self.current_project or not getattr(self, 'db_manager', None):
             return
         previous = getattr(self, '_termbase_db_last_snapshot', None)
         fresh = self._snapshot_termbase_db_state()
-        if (not getattr(self, '_termbase_index_built', False)
-                or len(ids) > 200
-                or not self._only_these_terms_were_added(previous, fresh, ids)):
+        changed = None
+        if getattr(self, '_termbase_index_built', False):
+            changed = self._term_ids_changed_since(previous, fresh)
+        if changed is None or len(ids | changed) > self._REINDEX_AT_MOST:
             self._build_termbase_index()
             return
+        ids = sorted(ids | changed)
         try:
             entries = self._load_index_entries(ids)
         except Exception as e:
@@ -4564,23 +4571,43 @@ class TermbasesMixin:
         self._termbase_db_last_snapshot = fresh
         self.log(f"✅ Termbase index: {len(entries)} term(s) updated, {len(index)} in all")
 
-    @staticmethod
-    def _only_these_terms_were_added(previous, fresh, ids) -> bool:
-        """Is the change between two snapshots just these terms being added?
+    # More changed terms than this and a full build is the simpler thing.
+    _REINDEX_AT_MOST = 200
+
+    def _term_ids_changed_since(self, previous, fresh):
+        """The terms added or changed between two snapshots, by anyone.
 
         A snapshot is (termbases, highest termbase id, terms, highest term
-        id, latest change). False when a snapshot is missing, a termbase
-        came or went, or the number of terms moved by anything other than
-        the new ones among ``ids``: then something else wrote to the
-        database, and only a full build is safe.
+        id, latest change). Returns a set of term ids, or None when reading
+        those terms again would not be enough: a snapshot is missing, a
+        termbase came or went, a term was deleted (the count does not add
+        up), too many changed, or the database could not be read.
+
+        As exact as the snapshot itself, which is what F5 and the file
+        watcher already go by: a change that leaves a term's modified date
+        alone is not seen by either.
         """
         if not previous or not fresh:
-            return False
+            return None
         if tuple(previous[:2]) != tuple(fresh[:2]):
-            return False
-        new_ids = [i for i in ids if i > previous[3]]
-        return (fresh[2] == previous[2] + len(new_ids)
-                and fresh[3] == max([previous[3]] + new_ids))
+            return None
+        try:
+            cur = self.db_manager.cursor
+            cur.execute(
+                "SELECT id FROM termbase_terms WHERE id > ? OR modified_date > ?",
+                (previous[3], previous[4]))
+            rows = cur.fetchmany(self._REINDEX_AT_MOST + 1)
+            if len(rows) > self._REINDEX_AT_MOST:
+                cur.fetchall()        # leave the cursor clean for the next query
+                return None
+        except Exception as e:
+            self.log(f"⚠️ Could not see which terms changed: {e}")
+            return None
+        changed = {row[0] for row in rows}
+        added = sum(1 for i in changed if i > previous[3])
+        if fresh[2] != previous[2] + added:
+            return None               # a term went, or one was written while we looked
+        return changed
 
     # --- A segment's terms: the one place they come from -------------------
     # The match cache used to keep its own copy of each segment's terms.
