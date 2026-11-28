@@ -1008,7 +1008,7 @@ class GridNavigationMixin:
                     start_idx = current_row + 1
                     end_idx = min(start_idx + 20, len(self.current_project.segments))
 
-                    for seg in self.current_project.segments[start_idx:end_idx]:
+                    for seg_idx, seg in enumerate(self.current_project.segments[start_idx:end_idx], start_idx):
                         # Check if already cached
                         with self.translation_matches_cache_lock:
                             is_cached = seg.id in self.translation_matches_cache
@@ -1017,13 +1017,14 @@ class GridNavigationMixin:
                             next_segment_ids.append(seg.id)
                         else:
                             # PROACTIVE HIGHLIGHTING: Apply highlighting for cached segments
-                            # that haven't been highlighted yet
+                            # that haven't been highlighted yet (the callee skips
+                            # a row that already shows it)
                             try:
                                 with self.termbase_cache_lock:
                                     termbase_raw = self.termbase_cache.get(seg.id, {})
                                 if termbase_raw:
                                     termbase_json = json.dumps(termbase_raw)
-                                    self._apply_proactive_highlighting(seg.id, termbase_json)
+                                    self._apply_proactive_highlighting(seg.id, termbase_json, seg_idx)
                             except Exception:
                                 pass  # Silent failure for proactive highlighting
 

@@ -9,6 +9,8 @@ All notable changes to Supervertaler Workbench are documented in this file.
 
 ### Improvements
 
+- **Moving from one segment to the next is much quicker.** Every time you went to another segment, Workbench highlighted the glossary terms in the 20 segments below it all over again, although 19 of them had been done a moment earlier. On a 242-segment project with three termbases that was about 70% of the wait on every move (roughly 170 to 370 ms). A row that already shows its highlighting is now left alone, and is redone only when its text, its terms, the termbases or the highlight style change. What you see is the same; you notice it most when crossing a segment boundary with the Up and Down arrows.
+
 - **Edit TM Entry: the source can be edited too.** Right-clicking a TM match and choosing **Edit TM Entry** let you change only the target. You can now correct the source as well. An entry needs both, so an empty source or target is refused.
 
 - **A slow move between segments now says where the time went.** When moving to a segment takes longer than a tenth of a second, the Log tab already noted the total. It now adds a second line listing each step that took a millisecond or more, slowest first, so we can see which part to speed up. Nothing else changes, and a fast move logs nothing.

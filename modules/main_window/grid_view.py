@@ -3438,17 +3438,29 @@ class GridViewMixin:
         matches.sort(key=lambda m: (m['start'], -(m['end'] - m['start'])))
         return matches
 
-    def _apply_proactive_highlighting(self, segment_id: int, termbase_matches_json: str):
+    def _apply_proactive_highlighting(self, segment_id: int, termbase_matches_json: str,
+                                      row_hint: int = -1):
         """
         Apply termbase highlighting proactively to a segment that was prefetched.
         Called on main thread via signal from prefetch worker.
-        
+
         This enables "see-ahead" highlighting: while you're working on segment N,
         segments N+1, N+2, N+3 already show their glossary matches highlighted.
-        
+
+        A row that already shows this highlighting is left alone. Every move
+        asks for the 20 rows below it, 19 of which were drawn one move
+        earlier; drawing them again (a search of the whole term index per
+        row for the non-translatables) was most of the wait on a move. What a
+        row was drawn with is kept on its source box, so a rebuilt grid
+        starts clean, and the box drops it whenever its text or highlighting
+        is changed by anything else.
+
         Args:
             segment_id: The segment ID to highlight
             termbase_matches_json: JSON-encoded termbase matches dict (thread-safe transfer)
+            row_hint: where the caller expects the segment (its place in the
+                project, which is its grid row unless the grid shows a page
+                of it). Checked, not trusted: saves scanning the grid.
         """
         import json
 
@@ -3456,43 +3468,73 @@ class GridViewMixin:
             return
 
         try:
-            # Decode the matches from JSON
-            termbase_matches = json.loads(termbase_matches_json) if termbase_matches_json else {}
-
-            if not termbase_matches:
+            if not termbase_matches_json or termbase_matches_json == '{}':
                 return  # Nothing to highlight
 
-            # Find the row for this segment ID
-            row = -1
-            for r in range(self.table.rowCount()):
-                id_item = self.table.item(r, 0)
-                if id_item:
-                    try:
-                        row_seg_id = int(id_item.text())
-                        if row_seg_id == segment_id:
-                            row = r
-                            break
-                    except ValueError:
-                        continue
-
-            if row < 0:
+            row, segment = self._row_and_segment_for_id(segment_id, row_hint)
+            if row < 0 or segment is None:
                 return  # Segment not visible in current page
 
-            # Get segment source text
-            segment = None
-            for seg in self.current_project.segments:
-                if seg.id == segment_id:
-                    segment = seg
-                    break
+            source_widget = self.table.cellWidget(row, 2)
+            key = (
+                segment.source,
+                termbase_matches_json,
+                # The non-translatables come from the term index, not from
+                # the matches, so a changed index means drawing again.
+                getattr(self, 'termbase_index_generation', 0),
+                getattr(self, 'termbase_highlight_style', None),
+                getattr(self, 'termbase_dotted_color', None),
+                getattr(self, 'termbase_hide_shorter_matches', None),
+            )
+            if source_widget is not None and getattr(source_widget, '_proactive_highlight_key', None) == key:
+                return  # Already drawn, and nothing it depends on has changed
 
-            if not segment:
+            termbase_matches = json.loads(termbase_matches_json)
+            if not termbase_matches:
                 return
 
-            # Apply highlighting (this updates the source cell widget)
-            self.highlight_source_with_termbase(row, segment.source, termbase_matches)
+            # Apply highlighting (this updates the source cell widget).
+            # Marked only when it was drawn: a failure is tried again.
+            drawn = self.highlight_source_with_termbase(row, segment.source, termbase_matches)
+            if drawn is True and source_widget is not None:
+                source_widget._proactive_highlight_key = key
 
         except Exception:
             pass  # Silent failure for proactive highlighting
+
+    def _row_and_segment_for_id(self, segment_id: int, row_hint: int = -1):
+        """``(grid row, segment)`` for a segment id; ``(-1, None)`` if either is missing.
+
+        Tries ``row_hint`` first and scans only when the hint is wrong, so
+        the usual case costs the same in a project of any size.
+        """
+        segments = self.current_project.segments
+        segment = None
+        if 0 <= row_hint < len(segments) and segments[row_hint].id == segment_id:
+            segment = segments[row_hint]
+        else:
+            for seg in segments:
+                if seg.id == segment_id:
+                    segment = seg
+                    break
+        if segment is None:
+            return -1, None
+
+        def _is_row(r):
+            id_item = self.table.item(r, 0)
+            if not id_item:
+                return False
+            try:
+                return int(id_item.text()) == segment_id
+            except (ValueError, AttributeError):
+                return False
+
+        if 0 <= row_hint < self.table.rowCount() and _is_row(row_hint):
+            return row_hint, segment
+        for r in range(self.table.rowCount()):
+            if _is_row(r):
+                return r, segment
+        return -1, None
 
     @staticmethod
     def _apply_case_pattern(original: str, replacement: str) -> str:

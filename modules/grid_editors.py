@@ -944,6 +944,9 @@ class ReadOnlyGridTextEditor(QTextEdit):
         # code (cell widgets pre-empt the delegate's createEditor), so the
         # warning banner appeared but typing into the source did nothing.
         self.allow_source_edit = allow_edit
+        # What the look-ahead highlighting last drew here (see
+        # _apply_proactive_highlighting). None: not drawn, or wiped since.
+        self._proactive_highlight_key = None
         # v1.10.229: per-cell ephemeral F2 edit mode (memoQ / Trados style).
         # Distinct from allow_source_edit which mirrors the global setting.
         self._ephemeral_source_edit = False
@@ -1051,6 +1054,15 @@ class ReadOnlyGridTextEditor(QTextEdit):
         """Get the raw text with tags, regardless of display mode."""
         return getattr(self, '_raw_text', self.toPlainText())
 
+    # New text wipes the highlighting, so the look-ahead must draw it again.
+    def setPlainText(self, text):
+        self._proactive_highlight_key = None
+        super().setPlainText(text)
+
+    def setHtml(self, html):
+        self._proactive_highlight_key = None
+        super().setHtml(html)
+
     def highlight_termbase_matches(self, matches_dict: Dict):
         """
         Highlight termbase matches in the text using the configured style.
@@ -1065,6 +1077,10 @@ class ReadOnlyGridTextEditor(QTextEdit):
             matches_dict: Dictionary of {term: {'translation': str, ...}} or {term: str}
         """
         from PyQt6.QtGui import QTextCursor, QTextCharFormat, QColor, QFont
+
+        # Whoever calls this redraws the highlighting, so an earlier
+        # look-ahead mark no longer describes what is on screen.
+        self._proactive_highlight_key = None
 
         # Remember what we highlighted so the hover tooltip (mouseMoveEvent)
         # always reflects the *currently highlighted* terms. Previously only one
