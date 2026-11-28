@@ -425,3 +425,171 @@ def test_the_quick_add_shortcut_builds_nothing(win):
     assert "doorstroomopening" in sources(win)
     assert win.termlens[-1] == ["doorstroomopening", "rotorkamer"]    # shown at once, with the others
     assert_equals_a_full_build(win)
+
+
+# --- terms changed in another program reach Workbench by themselves ---------
+#
+# Supervertaler for Trados shares the database. Workbench watched the .db
+# file for changes, but in WAL mode a commit goes to the -wal file, so on
+# 28 Nov 2026 a term added in Trados was not noticed at all until the next
+# add in Workbench. It now asks SQLite (PRAGMA data_version) every 2 s.
+
+import sqlite3
+
+
+class Trados:
+    """Another program with the same database open."""
+
+    def __init__(self, win):
+        self.con = sqlite3.connect(win.db_manager.db_path, timeout=5)
+
+    def add(self, termbase_id, source, target):
+        cur = self.con.execute(
+            "INSERT INTO termbase_terms (termbase_id, source_term, target_term, source_lang, target_lang) "
+            "VALUES (?, ?, ?, 'nl', 'en')", (termbase_id, source, target))
+        self.con.commit()
+        return cur.lastrowid
+
+    def run(self, sql, params=()):
+        self.con.execute(sql, params)
+        self.con.commit()
+
+
+@pytest.fixture
+def watched(win):
+    """The window as it is after a project has loaded, and Trados beside it."""
+    win.redraws = 0
+
+    def redraw():
+        win.redraws += 1
+
+    win.force_refresh_matches = redraw
+    win._termbase_db_last_snapshot = win._snapshot_termbase_db_state()
+    win._termbase_db_handled_version = win._termbase_db_data_version()
+    win._termbase_db_pending_version = None
+    win.trados = Trados(win)
+    yield win
+    win.trados.con.close()
+
+
+def test_sqlite_tells_other_programs_writes_from_our_own(watched, mgr):
+    before = watched._termbase_db_data_version()
+    mgr.add_term(watched.tb, "eigen term", "own term", source_lang="nl", target_lang="en")
+    assert watched._termbase_db_data_version() == before
+    watched.trados.add(watched.tb, "van trados", "from trados")
+    assert watched._termbase_db_data_version() != before
+
+
+def test_a_term_added_in_trados_shows_after_two_checks(watched):
+    watched.trados.add(watched.tb, "spuitkop", "spray head")
+    watched._poll_termbase_db()
+    assert "spuitkop" not in sources(watched) and watched.redraws == 0     # may still be writing
+    watched._poll_termbase_db()
+    assert "spuitkop" in sources(watched) and watched.redraws == 1
+    assert watched.full_builds() == 0                                       # only that term was read
+    assert_equals_a_full_build(watched)
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert watched.redraws == 1                                             # once, not on every check
+
+
+def test_a_burst_of_writes_is_dealt_with_once_at_its_end(watched):
+    for i in range(5):
+        watched.trados.add(watched.tb, f"import {i}", f"import {i}")
+        watched._poll_termbase_db()
+    assert watched.redraws == 0 and watched.loads == []
+    watched._poll_termbase_db()
+    assert watched.redraws == 1 and watched.full_builds() == 0
+    assert len([s for s in sources(watched) if s.startswith("import ")]) == 5
+
+
+def test_a_write_that_is_not_about_terms_changes_nothing(watched):
+    watched.trados.run("CREATE TABLE IF NOT EXISTS something_else (x)")
+    watched.trados.run("INSERT INTO something_else VALUES (1)")
+    generation = watched.termbase_index_generation
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert watched.redraws == 0 and watched.loads == [] and watched.logged == []
+    assert watched.termbase_index_generation == generation
+
+
+def test_our_own_add_is_not_mistaken_for_another_programs(watched, mgr):
+    new = mgr.add_term(watched.tb, "shearzone", "shear zone", source_lang="nl", target_lang="en")
+    watched._reindex_terms([new])
+    watched.loads.clear()
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert watched.redraws == 0 and watched.loads == []
+
+
+def test_a_term_deleted_in_trados_leaves_the_index(watched):
+    term = next(e["term_id"] for e in watched.termbase_index if e["source_term"] == "additief")
+    watched.trados.run("DELETE FROM termbase_terms WHERE id = ?", (term,))
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert "additief" not in sources(watched)
+    assert watched.full_builds() == 1 and watched.redraws == 1              # a delete needs everything read
+
+
+def test_a_failed_refresh_is_logged_and_not_tried_every_two_seconds(watched):
+    def broken():
+        raise RuntimeError("the grid is gone")
+
+    watched.force_refresh_matches = broken
+    watched.trados.add(watched.tb, "spuitkop", "spray head")
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()                                             # must not raise
+    assert any("auto-refresh failed" in line and "the grid is gone" in line for line in watched.logged)
+    calls = []
+    watched.force_refresh_matches = lambda: calls.append(1)
+    for _ in range(3):
+        watched._poll_termbase_db()
+    assert calls == []                                                      # same change: no second attempt
+    watched.trados.add(watched.tb, "geleiding", "guide")
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert calls == [1] and {"spuitkop", "geleiding"} <= set(sources(watched))
+
+
+def test_a_database_that_cannot_be_asked_is_left_alone(watched):
+    real = watched.db_manager
+    watched.db_manager = SimpleNamespace(connection=SimpleNamespace(cursor=lambda: 1 / 0), cursor=real.cursor)
+    assert watched._termbase_db_data_version() is None
+    watched._poll_termbase_db()                                             # must not raise
+    assert watched.redraws == 0 and watched.logged == []
+    watched.db_manager = real
+
+
+def test_no_project_open_does_nothing(watched):
+    watched.trados.add(watched.tb, "spuitkop", "spray head")
+    watched.current_project = None
+    watched._poll_termbase_db()
+    watched._poll_termbase_db()
+    assert watched.redraws == 0 and watched.loads == []
+
+
+def test_starting_the_check_twice_leaves_one_timer(db, mgr):
+    from PyQt6.QtCore import QObject
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+
+    class QtWindow(Window, QObject):                 # a timer needs a QObject to belong to
+        def __init__(self, db, mgr):
+            Window.__init__(self, db, mgr)
+            QObject.__init__(self)
+
+    w = QtWindow(db, mgr)
+    w._setup_termbase_db_watcher()
+    first = w._termbase_db_poll_timer
+    w._setup_termbase_db_watcher()
+    assert first is not w._termbase_db_poll_timer and not first.isActive()
+    assert w._termbase_db_poll_timer.isActive() and w._termbase_db_poll_timer.interval() == 2000
+    assert w._termbase_db_handled_version == w._termbase_db_data_version()
+    w._termbase_db_poll_timer.stop()
+
+    w.db_manager = SimpleNamespace(connection=SimpleNamespace(cursor=lambda: 1 / 0), cursor=db.cursor)
+    w._setup_termbase_db_watcher()                                          # cannot be asked: says so, no timer
+    assert w._termbase_db_poll_timer is None
+    assert any("will not show by themselves" in line for line in w.logged)
+    assert app is not None

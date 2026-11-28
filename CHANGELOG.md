@@ -19,6 +19,8 @@ All notable changes to Supervertaler Workbench are documented in this file.
 
 ### Fixes
 
+- **Terms added in Supervertaler for Trados now show up in Workbench by themselves.** Both programs share the termbases, and Workbench is meant to notice a term added or changed in Trados within a few seconds. It didn't: the term appeared only when you added a term in Workbench yourself, pressed F5 or ticked something on the Termbases tab. Workbench was watching the database file, but new terms are first written to a side file next to it. It now asks the database directly every two seconds, takes in just the terms that changed, and redraws the current segment. Other writes to the database, such as TM entries, no longer cause a redraw.
+
 - **An edited or deleted TM entry no longer comes back.** After **Edit TM Entry** or **Delete TM Entry**, the TM itself was right, but going to another segment and back could show the entry as it was before, and insert that. Workbench now looks those matches up again. Deleting an entry that was already gone said it was deleted; it now says it couldn't be found. Editing or deleting a match found in the other direction ("reversed") now works too.
 
 
