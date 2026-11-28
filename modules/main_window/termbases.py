@@ -5496,10 +5496,14 @@ class TermbasesMixin:
             row: Row number in table
             source_text: Source text to highlight
             termbase_matches: Optional pre-computed matches dict (to avoid duplicate searches)
+
+        Returns:
+            True when the highlighting was drawn, False when it was not
+            (no such cell, or an error).
         """
         if not self.table or row < 0:
-            return
-        
+            return False
+
         try:
             # Use provided matches or find them
             if termbase_matches is None:
@@ -5508,8 +5512,8 @@ class TermbasesMixin:
             # Get the existing source widget (ReadOnlyGridTextEditor)
             source_widget = self.table.cellWidget(row, 2)
             if not source_widget or not hasattr(source_widget, 'highlight_termbase_matches'):
-                return
-            
+                return False
+
             # Apply termbase highlighting first
             if termbase_matches:
                 source_widget.highlight_termbase_matches(termbase_matches)
@@ -5520,11 +5524,13 @@ class TermbasesMixin:
             nt_matches = self.find_nt_matches_in_source(source_text)
             if nt_matches and hasattr(source_widget, 'highlight_non_translatables'):
                 source_widget.highlight_non_translatables(nt_matches)
-            
+            return True
+
         except Exception as e:
             self.log(f"Error highlighting termbase matches: {e}")
             import traceback
             self.log(f"Traceback: {traceback.format_exc()}")
+            return False
 
     def insert_term_translation(self, row: int, translation: str):
         """
