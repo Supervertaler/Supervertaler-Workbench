@@ -1635,55 +1635,33 @@ class SupervertalerQt(TrayMixin, WindowShellMixin, MTEnginesMixin, FirstRunMixin
         return ('merged', merged_ids)
     
     # ------------------------------------------------------------------
-    # Termbase DB file watcher (v1.10.69)
+    # Terms changed by another program (v1.10.69; reworked Nov 2026)
     # ------------------------------------------------------------------
-    # Background:
-    # Workbench's TermLens / source-cell highlighting is driven by an
-    # in-memory ``termbase_index`` built once per project load (the
-    # v1.9.182 perf optimisation that took 365s → <1s for 349
-    # segments). When the same SQLite database is also open in the
-    # Supervertaler for Trados plugin and the user deletes / adds
-    # terms there, Workbench's index goes stale — TermLens keeps
-    # showing deleted pills and misses newly-added ones until the
-    # user presses the v1.10.68 🔄 refresh button.
+    # TermLens and the source highlighting work from an in-memory index
+    # of the active termbases' terms. Supervertaler for Trados shares the
+    # same SQLite database, so terms added or changed there have to reach
+    # that index without the user pressing F5.
     #
-    # This block makes that refresh **automatic** via QFileSystemWatcher.
-    # Design choices that matter for the "don't misfire" requirement
-    # the user called out explicitly:
+    # How (``_setup_termbase_db_watcher`` in main_window/termbases.py):
     #
-    #  1. **Debounce**: any DB-file modification restarts a single-
-    #     shot 2-second timer. The rebuild only runs once the file
-    #     has been quiet for 2 s, so a batch of own-writes (e.g. an
-    #     INSERT followed by SELECT-verify followed by activation-
-    #     table update) collapses into one rebuild.
+    #  1. Every two seconds Workbench asks SQLite for ``PRAGMA
+    #     data_version``, which changes when ANOTHER connection commits.
+    #     It was a QFileSystemWatcher on the .db file until Nov 2026, but
+    #     the database is in WAL mode: a commit goes to the -wal file and
+    #     the .db file is untouched until a checkpoint, so writes from
+    #     Trados were not seen for minutes.
     #
-    #  2. **Snapshot gating**: even after debounce fires, we don't
-    #     blindly rebuild. We snapshot the termbases / termbase_terms
-    #     state (row counts + MAX(id) + MAX(modified_date)) at the
-    #     end of every ``_build_termbase_index`` call, and at fire
-    #     time we re-snapshot and compare. If nothing changed since
-    #     the last rebuild — e.g. the file mtime ticked because of a
-    #     TM write or a project metadata save, not a termbase edit —
-    #     we skip. So routine non-termbase DB writes don't cause a
-    #     visible TermLens flicker.
+    #  2. A change is acted on once two checks in a row see the same new
+    #     version, so a burst of writes is handled once.
     #
-    #  3. **Own-write integration**: every code path that modifies
-    #     termbases already calls ``_post_termbase_delete_refresh``
-    #     (add / delete / quick-add etc.), which in turn calls
-    #     ``_build_termbase_index`` which updates the snapshot. So
-    #     own-writes update the snapshot synchronously; when the
-    #     watcher debounce later fires for that same write, the
-    #     snapshot comparison sees no change and skips. Zero
-    #     spurious rebuilds for own-writes.
+    #  3. Then the termbase tables are compared with the snapshot taken
+    #     when the index was last brought up to date. Unchanged (a TM
+    #     write, say): nothing happens. Changed: the index takes in the
+    #     changed terms (``_reindex_terms``; a full build only when that
+    #     is not enough) and the current segment is redrawn.
     #
-    #  4. **Defensive**: setup is wrapped in try/except. If the
-    #     QFileSystemWatcher fails (network drive, OneDrive, exotic
-    #     filesystem), the failure is logged and the manual 🔄
-    #     button still works.
-    #
-    # Wired in by ``_setup_termbase_db_watcher`` which is called once
-    # the db_manager + current_project are available (from the
-    # project-load chain at the bottom of ``_load_project_data``).
+    #  4. Our own writes go through the same connection, which does not
+    #     change data_version, and they update the snapshot themselves.
         
         # Status message already shown by _add_to_dictionary
 

@@ -924,7 +924,7 @@ class TermbasesMixin:
     def _snapshot_termbase_db_state(self):
         """Return a small tuple summarising the termbase tables' state.
 
-        Used by the file watcher to decide whether anything actually
+        Used by the check for outside changes to decide whether anything actually
         changed in the termbase tables before triggering a rebuild.
         Cheap (4 aggregate queries, sub-millisecond). Returns ``None``
         on any error so the caller can fall back to "assume changed".
@@ -941,109 +941,101 @@ class TermbasesMixin:
         except Exception:
             return None
 
+    # How often the database is asked whether another program wrote to it.
+    _TERMBASE_DB_POLL_MS = 2000
+
     def _setup_termbase_db_watcher(self):
-        """Install a QFileSystemWatcher on the active SQLite DB file
-        and wire it to a debounced auto-refresh of the termbase index.
+        """Start checking whether another program changed the termbases.
 
-        Safe to call repeatedly — the previous watcher (if any) is
-        torn down first, so this can be re-invoked on project switch
-        without leaking watchers or duplicate-firing.
+        Supervertaler for Trados shares the database. Every two seconds
+        SQLite is asked for ``PRAGMA data_version``, which changes when
+        another connection commits; see ``_poll_termbase_db``.
+
+        Until Nov 2026 this was a QFileSystemWatcher on the .db file. The
+        database is in WAL mode, where a commit goes to the -wal file and
+        the .db file is left alone until a checkpoint, so a term added in
+        Trados went unnoticed for minutes (seen 28 Nov 2026).
+
+        Safe to call again (on every project load): the old timer is
+        stopped first.
         """
-        try:
-            from PyQt6.QtCore import QFileSystemWatcher, QTimer
-        except Exception as e:
-            self.log(f"⚠️ Termbase DB watcher: PyQt6 missing QFileSystemWatcher? {e}")
-            return
+        from PyQt6.QtCore import QTimer
 
-        # Tear down any previous watcher / timer cleanly.
-        try:
-            old_w = getattr(self, '_termbase_db_watcher', None)
-            if old_w is not None:
-                try:
-                    paths = old_w.files()
-                    if paths:
-                        old_w.removePaths(paths)
-                except Exception:
-                    pass
-                old_w.deleteLater()
-            old_t = getattr(self, '_termbase_db_debounce_timer', None)
-            if old_t is not None:
-                old_t.stop()
-                old_t.deleteLater()
-        except Exception:
-            pass
-        self._termbase_db_watcher = None
-        self._termbase_db_debounce_timer = None
-
-        # Resolve the DB path. Bail quietly if no db_manager yet —
-        # caller can retry after init.
-        try:
-            db_path = getattr(self.db_manager, 'db_path', None) if hasattr(self, 'db_manager') else None
-            if not db_path:
-                return
-            import os as _os
-            if not _os.path.isfile(db_path):
-                self.log(f"⚠️ Termbase DB watcher: file does not exist ({db_path}); skipping auto-refresh")
-                return
-        except Exception as e:
-            self.log(f"⚠️ Termbase DB watcher: path resolution failed ({e}); skipping auto-refresh")
-            return
-
-        # Snapshot the current termbase state so the first fire after
-        # setup has a reference point to compare against.
-        self._termbase_db_last_snapshot = self._snapshot_termbase_db_state()
-
-        try:
-            watcher = QFileSystemWatcher(self)
-            ok = watcher.addPath(db_path)
-            if not ok:
-                self.log(f"⚠️ Termbase DB watcher: addPath returned False for {db_path}; skipping auto-refresh")
-                watcher.deleteLater()
-                return
-        except Exception as e:
-            self.log(f"⚠️ Termbase DB watcher: failed to install ({e}); manual 🔄 still works")
-            return
-
-        # Debounce timer — restarted on every fileChanged hit; only
-        # actually fires the rebuild once changes have stopped.
-        debounce = QTimer(self)
-        debounce.setSingleShot(True)
-        debounce.setInterval(2000)  # 2 s quiet window
-        debounce.timeout.connect(self._on_termbase_db_debounce_fire)
-
-        def _on_changed(_path):
-            # Some platforms (Windows in particular) remove the file
-            # from the watcher's tracking list when it's
-            # rewritten / replaced (which happens with SQLite WAL
-            # checkpoints). Re-add the path defensively if it
-            # disappeared so subsequent edits still fire events.
+        old = getattr(self, '_termbase_db_poll_timer', None)
+        if old is not None:
             try:
-                if db_path not in watcher.files():
-                    watcher.addPath(db_path)
+                old.stop()
+                old.deleteLater()
             except Exception:
                 pass
-            debounce.start()  # restart the quiet window
+        self._termbase_db_poll_timer = None
 
-        watcher.fileChanged.connect(_on_changed)
+        version = self._termbase_db_data_version()
+        if version is None:
+            self.log("⚠️ Terms changed in another program will not show by themselves "
+                     "(the database cannot be asked); F5 still works")
+            return
+        # What the index is known to match, and the version already dealt with.
+        self._termbase_db_last_snapshot = self._snapshot_termbase_db_state()
+        self._termbase_db_handled_version = version
+        self._termbase_db_pending_version = None
 
-        self._termbase_db_watcher = watcher
-        self._termbase_db_debounce_timer = debounce
-        self._termbase_db_path = db_path
-        self.log(f"👁️  Termbase DB auto-refresh: watching {_os.path.basename(db_path)} (2s debounce)")
+        timer = QTimer(self)
+        timer.setInterval(self._TERMBASE_DB_POLL_MS)
+        timer.timeout.connect(self._poll_termbase_db)
+        timer.start()
+        self._termbase_db_poll_timer = timer
+        self.log("👁️  Termbase DB auto-refresh: checking for changes from other programs every 2 s")
 
-    def _on_termbase_db_debounce_fire(self):
-        """Debounce timer fired — DB has been quiet for 2 s.
+    def _termbase_db_data_version(self):
+        """SQLite's data_version for our connection; None if it cannot be read.
 
-        v1.10.72: just defers to ``force_refresh_matches``, which
-        does its own snapshot-gating (only rebuilds the index when
-        the termbase tables actually changed) and then runs the full
-        per-segment refresh chain. The pre-v1.10.72 version did its
-        own snapshot check here and called a separate
-        ``_post_termbase_delete_refresh``; merging both into the F5
-        path collapses every refresh entry point (F5, 🔄 button,
-        auto-refresh) into a single code path.
+        Its own cursor: this runs from a timer, and must not disturb a
+        query in progress on the shared one.
         """
         try:
+            cur = self.db_manager.connection.cursor()
+            try:
+                row = cur.execute("PRAGMA data_version").fetchone()
+            finally:
+                cur.close()
+            return row[0] if row else None
+        except Exception:
+            return None
+
+    def _poll_termbase_db(self):
+        """One check. Acts once the database has been quiet for one interval.
+
+        A new version is first only remembered. When the next check sees
+        the same one, nothing was written in between: a burst of writes
+        (an import in Trados) is dealt with once, at its end.
+        """
+        version = self._termbase_db_data_version()
+        if version is None or version == getattr(self, '_termbase_db_handled_version', None):
+            self._termbase_db_pending_version = None
+            return
+        if version != getattr(self, '_termbase_db_pending_version', None):
+            self._termbase_db_pending_version = version      # still being written to
+            return
+        # Marked as dealt with BEFORE the work: one attempt per change. If
+        # it fails (a locked database), the next change tries again; trying
+        # again every two seconds could freeze the window over and over.
+        self._termbase_db_pending_version = None
+        self._termbase_db_handled_version = version
+        self._on_termbase_db_changed()
+
+    def _on_termbase_db_changed(self):
+        """Another program committed something. Was it terms?"""
+        if not getattr(self, 'current_project', None):
+            return
+        try:
+            fresh = self._snapshot_termbase_db_state()
+            if fresh is not None and fresh == getattr(self, '_termbase_db_last_snapshot', None):
+                return      # a TM write, say: the termbases are as we know them
+            # The changed terms only, where that is enough; else everything.
+            self._reindex_terms([])
+            # Redraws the current segment (and builds the whole index
+            # itself if the line above could not bring it up to date).
             self.force_refresh_matches()
         except Exception as e:
             self.log(f"⚠️ Termbase DB auto-refresh failed: {e}")
@@ -4500,11 +4492,11 @@ class TermbasesMixin:
             self.log(f"✅ Built termbase index: {len(new_index)} terms in {elapsed:.2f}s")
 
             # v1.10.69: take a fresh snapshot of the termbase tables
-            # so the file watcher's snapshot-gate (see
-            # _on_termbase_db_debounce_fire) recognises subsequent
+            # so the check for outside changes (see
+            # _on_termbase_db_changed) recognises subsequent
             # own-writes as "already accounted for" and skips
             # redundant rebuilds. Without this, every own-write would
-            # cause a no-op rebuild ~2 s later when the file watcher
+            # cause a no-op rebuild ~2 s later when that check
             # fired — harmless but wasteful.
             try:
                 self._termbase_db_last_snapshot = self._snapshot_termbase_db_state()
@@ -4536,19 +4528,22 @@ class TermbasesMixin:
         full build, main thread only.
         """
         ids = {int(i) for i in (term_ids or []) if i}
-        if not ids:
-            return
         if not self.current_project or not getattr(self, 'db_manager', None):
             return
+        built = getattr(self, '_termbase_index_built', False)
+        if not ids and not built:
+            return      # nothing of ours to add, and no index to keep up to date
         previous = getattr(self, '_termbase_db_last_snapshot', None)
         fresh = self._snapshot_termbase_db_state()
         changed = None
-        if getattr(self, '_termbase_index_built', False):
+        if built:
             changed = self._term_ids_changed_since(previous, fresh)
         if changed is None or len(ids | changed) > self._REINDEX_AT_MOST:
             self._build_termbase_index()
             return
         ids = sorted(ids | changed)
+        if not ids:
+            return      # nothing changed
         try:
             entries = self._load_index_entries(ids)
         except Exception as e:
@@ -4566,7 +4561,7 @@ class TermbasesMixin:
             self.termbase_index_generation = getattr(self, 'termbase_index_generation', 0) + 1
         with self.termbase_cache_lock:
             self.termbase_cache.clear()
-        # The file watcher compares against this: without it, it would see
+        # The check for outside changes compares against this: without it, it would see
         # our own write two seconds later and build the whole index after all.
         self._termbase_db_last_snapshot = fresh
         self.log(f"✅ Termbase index: {len(entries)} term(s) updated, {len(index)} in all")

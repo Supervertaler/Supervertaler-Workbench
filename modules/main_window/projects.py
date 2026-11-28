@@ -937,7 +937,7 @@ class ProjectsMixin:
             # This pre-fills the cache while user works on the project
             self._start_termbase_batch_worker()
 
-            # v1.10.69: install the auto-refresh file watcher on the
+            # v1.10.69: start the check for outside changes on the
             # active SQLite DB so cross-process termbase edits (most
             # commonly via the Supervertaler for Trados plugin sharing
             # the same DB) automatically trigger an index rebuild.
