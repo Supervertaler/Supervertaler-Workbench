@@ -771,6 +771,7 @@ class TermbasesMixin:
             return
 
         # Add term to selected termbases only
+        added_term_ids = []
         success_count = 0
         duplicate_count = 0
         error_count = 0
@@ -813,6 +814,7 @@ class TermbasesMixin:
                 )
                 
                 if term_id:
+                    added_term_ids.append(term_id)
                     success_count += 1
                     self.log(f"✓ Added term to termbase '{tb['name']}': {source_text} → {target_text}")
                     
@@ -878,9 +880,12 @@ class TermbasesMixin:
             
             # Keep in-memory termbase search/index in sync with DB so new term appears immediately
             try:
-                with self.termbase_cache_lock:
-                    self.termbase_cache.clear()
-                self._build_termbase_index()
+                if merged_ids:
+                    # Merged into an existing entry as a synonym: which entry is
+                    # not known here, so everything is read again.
+                    self._build_termbase_index()
+                else:
+                    self._reindex_terms(added_term_ids)
             except Exception as e:
                 self.log(f"WARNING: Failed to rebuild termbase index after add: {e}")
 
@@ -1199,7 +1204,6 @@ class TermbasesMixin:
 
         # Find target glossary based on project/background
         target_termbase = None
-        glossary_rank = 1 if target == "project" else 0  # For cache entry
         all_termbases = self.termbase_mgr.get_all_termbases()
 
         for tb in all_termbases:
@@ -1282,8 +1286,14 @@ class TermbasesMixin:
                 self.log(f"✓ Added to '{target_termbase['name']}': {source_text} → {target_text}")
                 self.statusBar().showMessage(f"✓ Added to '{target_termbase['name']}': {source_text} → {target_text}", 3000)
                 
-                # OPTIMIZATION: Directly add the new term to cache and TermLens instead of full search
-                # This avoids the 5-6 second delay from searching all words in long patent segments
+                # The index takes this one term from the database: the same code
+                # that builds every entry, so it cannot differ from a full build.
+                # (This used to write an entry by hand here, and then
+                # _start_termbase_batch_worker below rebuilt the whole index
+                # anyway: 5.8 s at 41,690 terms, for one term.)
+                self._reindex_terms([term_id])
+
+                # Show the new term in the current segment at once.
                 current_row = self.table.currentRow()
                 if current_row >= 0 and self.current_project:
                     id_item = self.table.item(current_row, 0)
@@ -1293,84 +1303,6 @@ class TermbasesMixin:
                             segment = next((seg for seg in self.current_project.segments if seg.id == segment_id), None)
                             
                             if segment:
-                                # Create match entry for the new term
-                                is_project = (glossary_rank == 1)
-                                new_match = {
-                                    'source': source_text,
-                                    'translation': target_text,
-                                    'ranking': glossary_rank,
-                                    'forbidden': False,
-                                    'is_project_termbase': is_project,
-                                    'term_id': term_id,
-                                    'termbase_id': target_termbase['id'],
-                                    'termbase_name': target_termbase['name'],
-                                    'domain': '',
-                                    'notes': '',
-                                    'project': '',
-                                    'client': '',
-                                    'target_synonyms': []
-                                }
-
-                                # v1.9.182: add the new term to the in-memory
-                                # index FIRST so the full recompute below picks
-                                # it up.
-                                import re
-                                source_lower = source_text.lower().strip()
-                                try:
-                                    if _contains_cjk(source_lower):
-                                        # CJK/Thai: substring match (see _contains_cjk)
-                                        pattern = re.compile(re.escape(source_lower))
-                                    elif any(c in source_lower for c in '.%,/-'):
-                                        pattern = re.compile(r'(?<!\w)' + re.escape(source_lower) + r'(?!\w)')
-                                    else:
-                                        pattern = re.compile(r'\b' + re.escape(source_lower) + r'\b')
-                                except re.error:
-                                    pattern = None
-
-                                # v1.10.73: include the new metadata + synonym
-                                # fields in the optimisation-path index entry
-                                # so it has the same shape as a full-rebuild
-                                # entry. Empty defaults for everything that
-                                # only gets populated by the dialog later —
-                                # quick-add never sets definition / URL /
-                                # abbreviations / synonyms, so they stay empty
-                                # until the user either edits the entry or the
-                                # next full rebuild picks them up from the DB.
-                                index_entry = {
-                                    'term_id': term_id,
-                                    'source_term': source_text,
-                                    'source_term_lower': source_lower,
-                                    'target_term': target_text,
-                                    'termbase_id': target_termbase['id'],
-                                    'domain': '',
-                                    'notes': '',
-                                    'project': '',
-                                    'client': '',
-                                    'forbidden': False,
-                                    'is_project_termbase': is_project,
-                                    'termbase_name': target_termbase['name'],
-                                    'ranking': glossary_rank,
-                                    'definition': '',
-                                    'url': '',
-                                    'source_abbreviation': '',
-                                    'target_abbreviation': '',
-                                    'source_synonyms': [],
-                                    'target_synonyms': [],
-                                    'pattern': pattern,
-                                    'abbreviation_variants': [],
-                                    'source_synonym_patterns': [],
-                                }
-                                with self.termbase_index_lock:
-                                    # Drop any stale entry for this term_id (re-add safety),
-                                    # then append and re-sort longest-first for phrase matching.
-                                    self.termbase_index = [
-                                        e for e in self.termbase_index
-                                        if e.get('term_id') != term_id
-                                    ]
-                                    self.termbase_index.append(index_entry)
-                                    self.termbase_index.sort(key=lambda x: len(x['source_term_lower']), reverse=True)
-                                    self.termbase_index_generation = getattr(self, 'termbase_index_generation', 0) + 1
-
                                 # v1.10.232: recompute the FULL match set for this
                                 # segment rather than seeding the cache with only
                                 # the new term. The previous optimisation set
@@ -1461,7 +1393,7 @@ class TermbasesMixin:
 
                                 # Re-start the batch worker to re-populate all segments with the new
                                 # term included (fast: ~0.3s for 659 segments in background).
-                                self._start_termbase_batch_worker()
+                                self._start_termbase_batch_worker(build_index=False)
                                 self.log(f"🔄 Cache invalidated for other segments; batch worker re-started")
 
                         except Exception as e:
@@ -4269,21 +4201,21 @@ class TermbasesMixin:
         dialog.setLayout(layout)
         dialog.exec()
 
-    def _build_termbase_index(self):
-        """
-        Build in-memory index of ALL terms from activated termbases (v1.9.182).
+    def _load_index_entries(self, term_ids=None):
+        """Index entries for the active termbases' terms, read from the database.
 
-        This is called ONCE on project load and replaces thousands of per-word
-        database queries with a single bulk load + fast in-memory lookups.
-
-        Performance: Reduces 349-segment termbase search from 365 seconds to <1 second.
+        ``term_ids``: only these terms (an empty list gives nothing);
+        None for all of them. A term that is gone, or whose termbase is
+        not active for the project, simply is not in the answer. Not
+        sorted. Raises when the database cannot be read: the caller
+        decides what an index it could not load means.
         """
         import re
-        import time
-        start_time = time.time()
 
-        if not self.current_project or not hasattr(self, 'db_manager') or not self.db_manager:
-            return
+        if term_ids is not None:
+            term_ids = [int(i) for i in term_ids]
+            if not term_ids:
+                return []
 
         project_id = self.current_project.id if hasattr(self.current_project, 'id') else None
 
@@ -4345,182 +4277,206 @@ class TermbasesMixin:
         # then attached to each index entry below, so
         # ``_search_termbase_in_memory`` can copy them into match
         # results without re-querying the DB.
-        synonyms_by_term = self._load_synonyms_bulk()
+        synonyms_by_term = self._load_synonyms_bulk(term_ids)
+
+        params = [project_id or 0]
+        if term_ids is not None:
+            query += " AND t.id IN (%s)" % ",".join("?" * len(term_ids))
+            params += term_ids
 
         new_index = []
-        try:
-            self.db_manager.cursor.execute(query, [project_id or 0])
-            rows = self.db_manager.cursor.fetchall()
+        self.db_manager.cursor.execute(query, params)
+        rows = self.db_manager.cursor.fetchall()
 
-            for row in rows:
-                source_term = row[1]
-                target_term = row[2]
-                tb_source_code = self._convert_language_to_code(row[11] or '') or ''
-                tb_target_code = self._convert_language_to_code(row[12] or '') or ''
-                # v1.10.73 (Tier 1) extra metadata columns.
-                row_definition = row[15] if len(row) > 15 else ''
-                row_url = row[16] if len(row) > 16 else ''
-                row_src_abbr = row[17] if len(row) > 17 else ''
-                row_tgt_abbr = row[18] if len(row) > 18 else ''
+        for row in rows:
+            source_term = row[1]
+            target_term = row[2]
+            tb_source_code = self._convert_language_to_code(row[11] or '') or ''
+            tb_target_code = self._convert_language_to_code(row[12] or '') or ''
+            # v1.10.73 (Tier 1) extra metadata columns.
+            row_definition = row[15] if len(row) > 15 else ''
+            row_url = row[16] if len(row) > 16 else ''
+            row_src_abbr = row[17] if len(row) > 17 else ''
+            row_tgt_abbr = row[18] if len(row) > 18 else ''
 
-                # If the termbase runs the opposite direction to the project
-                # (e.g. termbase en→nl in an nl→en project), swap source/target
-                # so the index lookup key is always in the project's source
-                # language. Without this swap, _search_termbase_in_memory
-                # would search Dutch segment text against English source_term
-                # values and find nothing.
-                #
-                # v1.10.73 (Tier 1): also swap source/target
-                # **abbreviations** in lockstep — they're per-language
-                # too, so they need the same flip when the termbase
-                # runs opposite the project direction. Otherwise the
-                # tooltip would show the abbreviation pair in the
-                # wrong order (English abbreviation labelled as
-                # Dutch and vice versa).
-                #
-                # v1.10.73 (Tier 2): also swap source/target
-                # **synonym lists**. Same reason — synonyms are
-                # per-language, so when source/target swap their
-                # synonym lists swap with them.
-                synonym_pair = synonyms_by_term.get(row[0], {'source': [], 'target': []})
-                source_synonyms = list(synonym_pair.get('source', []))
-                target_synonyms = list(synonym_pair.get('target', []))
-                if (project_source_code and project_target_code
-                        and tb_source_code and tb_target_code
-                        and tb_source_code == project_target_code
-                        and tb_target_code == project_source_code):
-                    source_term, target_term = target_term, source_term
-                    row_src_abbr, row_tgt_abbr = row_tgt_abbr, row_src_abbr
-                    source_synonyms, target_synonyms = target_synonyms, source_synonyms
+            # If the termbase runs the opposite direction to the project
+            # (e.g. termbase en→nl in an nl→en project), swap source/target
+            # so the index lookup key is always in the project's source
+            # language. Without this swap, _search_termbase_in_memory
+            # would search Dutch segment text against English source_term
+            # values and find nothing.
+            #
+            # v1.10.73 (Tier 1): also swap source/target
+            # **abbreviations** in lockstep — they're per-language
+            # too, so they need the same flip when the termbase
+            # runs opposite the project direction. Otherwise the
+            # tooltip would show the abbreviation pair in the
+            # wrong order (English abbreviation labelled as
+            # Dutch and vice versa).
+            #
+            # v1.10.73 (Tier 2): also swap source/target
+            # **synonym lists**. Same reason — synonyms are
+            # per-language, so when source/target swap their
+            # synonym lists swap with them.
+            synonym_pair = synonyms_by_term.get(row[0], {'source': [], 'target': []})
+            source_synonyms = list(synonym_pair.get('source', []))
+            target_synonyms = list(synonym_pair.get('target', []))
+            if (project_source_code and project_target_code
+                    and tb_source_code and tb_target_code
+                    and tb_source_code == project_target_code
+                    and tb_target_code == project_source_code):
+                source_term, target_term = target_term, source_term
+                row_src_abbr, row_tgt_abbr = row_tgt_abbr, row_src_abbr
+                source_synonyms, target_synonyms = target_synonyms, source_synonyms
 
-                if not source_term:
-                    continue
+            if not source_term:
+                continue
 
-                source_term_lower = source_term.lower().strip()
-                if len(source_term_lower) < 2:
-                    continue
+            source_term_lower = source_term.lower().strip()
+            if len(source_term_lower) < 2:
+                continue
 
-                # Pre-compile regex pattern for word-boundary matching
-                # This avoids recompiling the same pattern thousands of times
-                try:
-                    if _contains_cjk(source_term_lower):
-                        # CJK/Thai: no inter-word spaces, so match as a substring
-                        # (a word-boundary would never fire inside a run). See
-                        # _contains_cjk.
-                        pattern = re.compile(re.escape(source_term_lower))
-                    # Handle terms with punctuation differently
-                    elif any(c in source_term_lower for c in '.%,/-'):
-                        pattern = re.compile(r'(?<!\w)' + re.escape(source_term_lower) + r'(?!\w)')
-                    else:
-                        pattern = re.compile(r'\b' + re.escape(source_term_lower) + r'\b')
-                except re.error:
-                    # If regex fails, use simple substring matching
-                    pattern = None
+            # Pre-compile regex pattern for word-boundary matching
+            # This avoids recompiling the same pattern thousands of times
+            try:
+                if _contains_cjk(source_term_lower):
+                    # CJK/Thai: no inter-word spaces, so match as a substring
+                    # (a word-boundary would never fire inside a run). See
+                    # _contains_cjk.
+                    pattern = re.compile(re.escape(source_term_lower))
+                # Handle terms with punctuation differently
+                elif any(c in source_term_lower for c in '.%,/-'):
+                    pattern = re.compile(r'(?<!\w)' + re.escape(source_term_lower) + r'(?!\w)')
+                else:
+                    pattern = re.compile(r'\b' + re.escape(source_term_lower) + r'\b')
+            except re.error:
+                # If regex fails, use simple substring matching
+                pattern = None
 
-                # v1.10.75 (Tier 3c): build abbreviation patterns
-                # for pipe-separated source_abbreviation variants
-                # (e.g. "GC|G.C.|gc"). Each variant gets its own
-                # regex with the same word-boundary semantics as the
-                # main term pattern. Stored as
-                # ``[(variant_lower, compiled_pattern), …]`` so the
-                # search loop can iterate variants and report which
-                # one matched. Empty source_abbreviation OR empty
-                # target_abbreviation means "no abbreviation chip" —
-                # we want both sides because the abbreviation chip
-                # displays target_abbreviation as the primary text;
-                # without one the chip would have nothing to show.
-                abbreviation_variants = []
-                if row_src_abbr and row_tgt_abbr:
-                    for variant in row_src_abbr.split('|'):
-                        variant = variant.strip()
-                        if not variant:
-                            continue
-                        variant_lower = variant.lower()
-                        try:
-                            if _contains_cjk(variant_lower):
-                                v_pattern = re.compile(re.escape(variant_lower))
-                            elif any(c in variant_lower for c in '.%,/-'):
-                                v_pattern = re.compile(
-                                    r'(?<!\w)' + re.escape(variant_lower) + r'(?!\w)')
-                            else:
-                                v_pattern = re.compile(
-                                    r'\b' + re.escape(variant_lower) + r'\b')
-                            abbreviation_variants.append((variant, variant_lower, v_pattern))
-                        except re.error:
-                            pass
-
-                # v1.10.199: pre-compile source-synonym patterns so
-                # they're searchable too. Until v1.10.198 the source
-                # synonyms were loaded into the index as metadata but
-                # the search loop only tested the main source_term
-                # pattern + abbreviation patterns — synonyms were
-                # carried along for tooltip display, never matched.
-                # Result: a user who added "een verdere uitvoering" as
-                # a source synonym for the main "een verdere
-                # uitvoeringsvorm" entry got no termbase match when a
-                # segment used the synonym instead of the main form.
-                # Reported via the Trados-style "Similar Term Found"
-                # → "Add as Synonym" flow; fixed by mirroring the
-                # abbreviation_variants pattern for source_synonyms.
-                source_synonym_patterns = []
-                for syn_text in source_synonyms:
-                    if not syn_text:
+            # v1.10.75 (Tier 3c): build abbreviation patterns
+            # for pipe-separated source_abbreviation variants
+            # (e.g. "GC|G.C.|gc"). Each variant gets its own
+            # regex with the same word-boundary semantics as the
+            # main term pattern. Stored as
+            # ``[(variant_lower, compiled_pattern), …]`` so the
+            # search loop can iterate variants and report which
+            # one matched. Empty source_abbreviation OR empty
+            # target_abbreviation means "no abbreviation chip" —
+            # we want both sides because the abbreviation chip
+            # displays target_abbreviation as the primary text;
+            # without one the chip would have nothing to show.
+            abbreviation_variants = []
+            if row_src_abbr and row_tgt_abbr:
+                for variant in row_src_abbr.split('|'):
+                    variant = variant.strip()
+                    if not variant:
                         continue
-                    syn_lower = syn_text.lower().strip()
-                    if len(syn_lower) < 2:
-                        continue
+                    variant_lower = variant.lower()
                     try:
-                        if _contains_cjk(syn_lower):
-                            syn_pattern = re.compile(re.escape(syn_lower))
-                        elif any(c in syn_lower for c in '.%,/-'):
-                            syn_pattern = re.compile(
-                                r'(?<!\w)' + re.escape(syn_lower) + r'(?!\w)')
+                        if _contains_cjk(variant_lower):
+                            v_pattern = re.compile(re.escape(variant_lower))
+                        elif any(c in variant_lower for c in '.%,/-'):
+                            v_pattern = re.compile(
+                                r'(?<!\w)' + re.escape(variant_lower) + r'(?!\w)')
                         else:
-                            syn_pattern = re.compile(
-                                r'\b' + re.escape(syn_lower) + r'\b')
-                        source_synonym_patterns.append(
-                            (syn_text, syn_lower, syn_pattern))
+                            v_pattern = re.compile(
+                                r'\b' + re.escape(variant_lower) + r'\b')
+                        abbreviation_variants.append((variant, variant_lower, v_pattern))
                     except re.error:
                         pass
 
-                new_index.append({
-                    'term_id': row[0],
-                    'source_term': source_term,
-                    'source_term_lower': source_term_lower,
-                    'target_term': target_term,
-                    'termbase_id': row[3],
-                    'domain': row[4],
-                    'notes': row[5],
-                    'project': row[6],
-                    'client': row[7],
-                    'forbidden': row[8],
-                    'is_project_termbase': row[9],
-                    'termbase_name': row[10],
-                    'ranking': row[13],
-                    'is_nontranslatable': bool(row[14]),
-                    # v1.10.73 (Tier 1): metadata fields that were
-                    # in the schema but never SELECTed before.
-                    'definition': row_definition,
-                    'url': row_url,
-                    'source_abbreviation': row_src_abbr,
-                    'target_abbreviation': row_tgt_abbr,
-                    # v1.10.73 (Tier 2): synonyms bulk-loaded from
-                    # termbase_synonyms, already direction-swapped
-                    # above so lists match the project's source/
-                    # target orientation.
-                    'source_synonyms': source_synonyms,
-                    'target_synonyms': target_synonyms,
-                    # v1.10.75 (Tier 3c): pipe-split abbreviation
-                    # variants with pre-compiled regexes for the
-                    # abbreviation-as-primary chip rendering.
-                    'abbreviation_variants': abbreviation_variants,
-                    # v1.10.199: source-synonym patterns for matching
-                    # (see _search_termbase_in_memory). Built above
-                    # alongside abbreviation_variants for the same
-                    # word-boundary regex reasons.
-                    'source_synonym_patterns': source_synonym_patterns,
-                    'pattern': pattern,  # Pre-compiled regex (main source_term)
-                })
+            # v1.10.199: pre-compile source-synonym patterns so
+            # they're searchable too. Until v1.10.198 the source
+            # synonyms were loaded into the index as metadata but
+            # the search loop only tested the main source_term
+            # pattern + abbreviation patterns — synonyms were
+            # carried along for tooltip display, never matched.
+            # Result: a user who added "een verdere uitvoering" as
+            # a source synonym for the main "een verdere
+            # uitvoeringsvorm" entry got no termbase match when a
+            # segment used the synonym instead of the main form.
+            # Reported via the Trados-style "Similar Term Found"
+            # → "Add as Synonym" flow; fixed by mirroring the
+            # abbreviation_variants pattern for source_synonyms.
+            source_synonym_patterns = []
+            for syn_text in source_synonyms:
+                if not syn_text:
+                    continue
+                syn_lower = syn_text.lower().strip()
+                if len(syn_lower) < 2:
+                    continue
+                try:
+                    if _contains_cjk(syn_lower):
+                        syn_pattern = re.compile(re.escape(syn_lower))
+                    elif any(c in syn_lower for c in '.%,/-'):
+                        syn_pattern = re.compile(
+                            r'(?<!\w)' + re.escape(syn_lower) + r'(?!\w)')
+                    else:
+                        syn_pattern = re.compile(
+                            r'\b' + re.escape(syn_lower) + r'\b')
+                    source_synonym_patterns.append(
+                        (syn_text, syn_lower, syn_pattern))
+                except re.error:
+                    pass
+
+            new_index.append({
+                'term_id': row[0],
+                'source_term': source_term,
+                'source_term_lower': source_term_lower,
+                'target_term': target_term,
+                'termbase_id': row[3],
+                'domain': row[4],
+                'notes': row[5],
+                'project': row[6],
+                'client': row[7],
+                'forbidden': row[8],
+                'is_project_termbase': row[9],
+                'termbase_name': row[10],
+                'ranking': row[13],
+                'is_nontranslatable': bool(row[14]),
+                # v1.10.73 (Tier 1): metadata fields that were
+                # in the schema but never SELECTed before.
+                'definition': row_definition,
+                'url': row_url,
+                'source_abbreviation': row_src_abbr,
+                'target_abbreviation': row_tgt_abbr,
+                # v1.10.73 (Tier 2): synonyms bulk-loaded from
+                # termbase_synonyms, already direction-swapped
+                # above so lists match the project's source/
+                # target orientation.
+                'source_synonyms': source_synonyms,
+                'target_synonyms': target_synonyms,
+                # v1.10.75 (Tier 3c): pipe-split abbreviation
+                # variants with pre-compiled regexes for the
+                # abbreviation-as-primary chip rendering.
+                'abbreviation_variants': abbreviation_variants,
+                # v1.10.199: source-synonym patterns for matching
+                # (see _search_termbase_in_memory). Built above
+                # alongside abbreviation_variants for the same
+                # word-boundary regex reasons.
+                'source_synonym_patterns': source_synonym_patterns,
+                'pattern': pattern,  # Pre-compiled regex (main source_term)
+            })
+        return new_index
+
+    def _build_termbase_index(self):
+        """
+        Build in-memory index of ALL terms from activated termbases (v1.9.182).
+
+        This is called ONCE on project load and replaces thousands of per-word
+        database queries with a single bulk load + fast in-memory lookups.
+
+        Performance: Reduces 349-segment termbase search from 365 seconds to <1 second.
+        """
+        import re
+        import time
+        start_time = time.time()
+
+        if not self.current_project or not hasattr(self, 'db_manager') or not self.db_manager:
+            return
+
+        try:
+            new_index = self._load_index_entries()
 
             # Sort by term length (longest first) for better phrase matching
             new_index.sort(key=lambda x: len(x['source_term_lower']), reverse=True)
@@ -4559,6 +4515,72 @@ class TermbasesMixin:
             self.log(f"❌ Failed to build termbase index: {e}")
             import traceback
             self.log(traceback.format_exc())
+
+    def _reindex_terms(self, term_ids):
+        """Bring the index up to date for these terms only.
+
+        After adding a term the whole index used to be built again: every
+        term of every active termbase read and its patterns compiled, 5.8 s
+        at 41,690 terms, to add one. Here only the given terms are read; the
+        rest of the index stays as it is. A term that is gone, or in a
+        termbase that is not active, just leaves the index.
+
+        Falls back to a full build whenever it cannot be sure the result
+        would equal one: no index yet, the database changed in a way these
+        terms do not explain (another program wrote to it), or the terms
+        could not be read. Like the full build, main thread only.
+        """
+        ids = sorted({int(i) for i in (term_ids or []) if i})
+        if not ids:
+            return
+        if not self.current_project or not getattr(self, 'db_manager', None):
+            return
+        previous = getattr(self, '_termbase_db_last_snapshot', None)
+        fresh = self._snapshot_termbase_db_state()
+        if (not getattr(self, '_termbase_index_built', False)
+                or len(ids) > 200
+                or not self._only_these_terms_were_added(previous, fresh, ids)):
+            self._build_termbase_index()
+            return
+        try:
+            entries = self._load_index_entries(ids)
+        except Exception as e:
+            self.log(f"⚠️ Could not read the changed term(s); building the whole index: {e}")
+            self._build_termbase_index()
+            return
+
+        gone = set(ids)
+        with self.termbase_index_lock:
+            index = [e for e in self.termbase_index if e.get('term_id') not in gone]
+            index.extend(entries)
+            # longest first, as in the full build (nearly sorted: quick)
+            index.sort(key=lambda x: len(x['source_term_lower']), reverse=True)
+            self.termbase_index = index
+            self.termbase_index_generation = getattr(self, 'termbase_index_generation', 0) + 1
+        with self.termbase_cache_lock:
+            self.termbase_cache.clear()
+        # The file watcher compares against this: without it, it would see
+        # our own write two seconds later and build the whole index after all.
+        self._termbase_db_last_snapshot = fresh
+        self.log(f"✅ Termbase index: {len(entries)} term(s) updated, {len(index)} in all")
+
+    @staticmethod
+    def _only_these_terms_were_added(previous, fresh, ids) -> bool:
+        """Is the change between two snapshots just these terms being added?
+
+        A snapshot is (termbases, highest termbase id, terms, highest term
+        id, latest change). False when a snapshot is missing, a termbase
+        came or went, or the number of terms moved by anything other than
+        the new ones among ``ids``: then something else wrote to the
+        database, and only a full build is safe.
+        """
+        if not previous or not fresh:
+            return False
+        if tuple(previous[:2]) != tuple(fresh[:2]):
+            return False
+        new_ids = [i for i in ids if i > previous[3]]
+        return (fresh[2] == previous[2] + len(new_ids)
+                and fresh[3] == max([previous[3]] + new_ids))
 
     # --- A segment's terms: the one place they come from -------------------
     # The match cache used to keep its own copy of each segment's terms.
@@ -4807,17 +4829,22 @@ class TermbasesMixin:
 
         return matches
 
-    def _start_termbase_batch_worker(self):
+    def _start_termbase_batch_worker(self, build_index=True):
         """
         Start background thread to batch-process termbase matches for all segments.
         This pre-fills the cache while the user works on the project.
+
+        ``build_index=False``: the caller has just brought the index up to
+        date itself (one added term), so it is not read from the database
+        again.
         """
         if not self.current_project or len(self.current_project.segments) == 0:
             return
 
         # Build in-memory termbase index FIRST (v1.9.182)
         # This is the key optimization: load all terms once, then do fast in-memory lookups
-        self._build_termbase_index()
+        if build_index:
+            self._build_termbase_index()
 
         # 🧪 EXPERIMENTAL: Skip batch worker if cache kill switch is enabled
         if getattr(self, 'disable_all_caches', False):

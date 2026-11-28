@@ -11,9 +11,10 @@ from modules.tag_text import strip_outer_wrapping_tags
 
 
 class MatchPrefetchMixin:
-    def _load_synonyms_bulk(self):
+    def _load_synonyms_bulk(self, term_ids=None):
         """Load every synonym from ``termbase_synonyms`` in one query,
         return as ``{term_id: {'source': [text, …], 'target': [text, …]}}``.
+        With ``term_ids``, only those terms' synonyms.
 
         v1.10.73 (Tier 2). Called by ``_build_termbase_index`` once per
         rebuild so per-term synonym lookups during search are pure
@@ -48,13 +49,22 @@ class MatchPrefetchMixin:
             has_forbidden = 'forbidden' in cols
             has_display_order = 'display_order' in cols
 
-            where_clause = "WHERE COALESCE(forbidden, 0) = 0" if has_forbidden else ""
+            conditions, params = [], []
+            if has_forbidden:
+                conditions.append("COALESCE(forbidden, 0) = 0")
+            if term_ids is not None:
+                # only these terms' synonyms: one added term must not cost
+                # a read of every synonym there is
+                conditions.append("term_id IN (%s)" % ",".join("?" * len(term_ids)))
+                params = [int(i) for i in term_ids]
+            where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
             order_clause = ("ORDER BY term_id, COALESCE(display_order, 0), id"
                             if has_display_order
                             else "ORDER BY term_id, id")
             cur.execute(
                 f"SELECT term_id, synonym_text, language "
-                f"FROM termbase_synonyms {where_clause} {order_clause}"
+                f"FROM termbase_synonyms {where_clause} {order_clause}",
+                params,
             )
             for term_id, syn_text, language in cur.fetchall():
                 if not term_id or not syn_text:
