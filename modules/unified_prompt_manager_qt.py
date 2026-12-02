@@ -5007,7 +5007,7 @@ If the text refers to figures (e.g., 'Figure 1A'), relevant images may be provid
     #  gets injected into the meta-prompt so the LLM has concrete,
     #  document-specific examples to work from instead of generic
     #  scaffolding.  Brief input to add these (web-Claude analysis of
-    #  the BRANTS test case) noted that the prior Workbench output had
+    #  the ACME test case) noted that the prior Workbench output had
     #  invented hypothetical defects and missed real collisions in the
     #  source; these passes fix that by extracting the real examples.
     # ───────────────────────────────────────────────────────────────────
@@ -6673,7 +6673,7 @@ IMPORTANT:
 
         # Suggested name = project name if we have one, else fall back to
         # the detected pattern. The project name is what the user already
-        # thinks of this work as ("BRANTS (URSU-008-BE-EP)"), so it's the
+        # thinks of this work as ("ACME (PROJ-008-BE-EP)"), so it's the
         # most useful default. The pattern fallback ("Patent Translation
         # Dutch-English") still applies when there's no current project.
         if project and getattr(project, 'name', None):

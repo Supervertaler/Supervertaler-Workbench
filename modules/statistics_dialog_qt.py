@@ -377,7 +377,7 @@ class StatisticsDialog(QDialog):
         xlsx_flt = "Excel workbook (*.xlsx)"
         csv_flt  = "CSV file (*.csv)"
         # Default filename based on the project name (filesystem-safe), so the
-        # export lands as e.g. "BRANTS (TRAX-005-BE-EP) - statistics.html".
+        # export lands as e.g. "ACME (PROJ-005-BE-EP) - statistics.html".
         base = self._safe_filename(self._project_name) or "supervertaler"
         default_name = f"{base} - statistics.html"
         path, selected = QFileDialog.getSaveFileName(

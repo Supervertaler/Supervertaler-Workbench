@@ -45,7 +45,7 @@ Plus a single **👁 Preview Combined** button at the very bottom — one place 
 
 ## Other quality-of-life fixes
 
-- **Double-tap Shift no longer fires while typing acronyms** ("AB", "OK", "BRANTS", etc.). The detector now tracks whether any non-Shift key was pressed during the hold; if so, that release is consumed and ignored for tap detection.
+- **Double-tap Shift no longer fires while typing acronyms** ("AB", "OK", "ACME", etc.). The detector now tracks whether any non-Shift key was pressed during the hold; if so, that release is consumed and ignored for tap detection.
 - **"Auto-generate markdown for imported documents" moved from AI Settings to General Settings** (Settings → ⚙️ General → 📥 Document Import). The trigger is import-time, not AI-time, so it belongs there.
 - **Stale "Project Resources" UI path references fixed** in two help strings (the Image Context caption and the "No TMs Activated" warning). There's no "Project Resources" tab — the references were from an old tab layout.
 

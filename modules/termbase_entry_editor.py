@@ -210,7 +210,7 @@ class TermbaseEntryEditor(QDialog):
 
         # ── Related-entries switcher (v1.10.78) ──────────────────
         # When the same source term has entries in multiple termbases
-        # (very common: a project termbase like BRANTS plus a
+        # (very common: a project termbase like ACME plus a
         # background termbase like PATENTS both have "inrichting"),
         # this dropdown lets the user jump between them without
         # closing the dialog and re-opening it on a different chip.
