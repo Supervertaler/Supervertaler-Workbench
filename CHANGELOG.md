@@ -2174,7 +2174,7 @@ The whole feature is **on by default** and can be switched off in **Settings →
 
 ### Fixed (Update Active TMs: write key now matches read key)
 
-- **The "Target Translation Memory" dropdown in `Bulk Operations → Update Active TMs` now stores the string `tm_id` as combo data, not the integer primary key.** Old behaviour: combo data was `tm['id']` (e.g. `86` for BRANTS), which got passed straight through to `add_translation_unit(tm_id=...)` and stored as `translation_units.tm_id = '86'`. The match panel queries by string tm_id (e.g. `'brants_ursu_008_be_ep'`), so bulk-written rows ended up under a key the read path never asked about – visible in the DB, invisible in the editor. The symptom that surfaced this: a segment confirmed *before* save-on-confirm wired up to write to both attached TMs had its target-TM row created **only** by today's bulk run, under the integer-PK form, and therefore showed `(No TM match)` in the match panel even though Update Active TMs reported success. New writes correctly target the string-form key and `update_entry_count` (which also expects the string form) now updates the metadata count accurately.
+- **The "Target Translation Memory" dropdown in `Bulk Operations → Update Active TMs` now stores the string `tm_id` as combo data, not the integer primary key.** Old behaviour: combo data was `tm['id']` (e.g. `86` for ACME), which got passed straight through to `add_translation_unit(tm_id=...)` and stored as `translation_units.tm_id = '86'`. The match panel queries by string tm_id (e.g. `'acme_proj_008_be_ep'`), so bulk-written rows ended up under a key the read path never asked about – visible in the DB, invisible in the editor. The symptom that surfaced this: a segment confirmed *before* save-on-confirm wired up to write to both attached TMs had its target-TM row created **only** by today's bulk run, under the integer-PK form, and therefore showed `(No TM match)` in the match panel even though Update Active TMs reported success. New writes correctly target the string-form key and `update_entry_count` (which also expects the string form) now updates the metadata count accurately.
 - **Note:** rows already written under the integer-PK form by previous builds remain in the DB (still readable; just keyed differently). Re-running Update Active TMs after upgrading writes the canonical string-keyed copy alongside.
 
 
@@ -2182,7 +2182,7 @@ The whole feature is **on by default** and can be switched off in **Settings →
 
 ### Fixed (hotfix: v1.10.213's phantom-write guard was rejecting real writes)
 
-- **`_tm_id_exists` now accepts both tm_id conventions in the codebase.** The guard introduced in v1.10.213 only matched `translation_memories.tm_id` (the string identifier, e.g. `'patents'`), so it rejected every write from the bulk "Update Active TMs" path – which passes `translation_memories.id` stringified (e.g. `'42'` for PATENTS, `'86'` for BRANTS) because its dropdown stores the integer PK as the combo data. Users who ran a bulk update on v1.10.213 saw a flood of `⚠️ Refusing to add TU: tm_id '42' ...` warnings and zero rows actually written, even though the success banner reported "Sent N segments". The guard now matches `tm_id = ? OR CAST(id AS TEXT) = ?` so either form passes.
+- **`_tm_id_exists` now accepts both tm_id conventions in the codebase.** The guard introduced in v1.10.213 only matched `translation_memories.tm_id` (the string identifier, e.g. `'patents'`), so it rejected every write from the bulk "Update Active TMs" path – which passes `translation_memories.id` stringified (e.g. `'42'` for PATENTS, `'86'` for ACME) because its dropdown stores the integer PK as the combo data. Users who ran a bulk update on v1.10.213 saw a flood of `⚠️ Refusing to add TU: tm_id '42' ...` warnings and zero rows actually written, even though the success banner reported "Sent N segments". The guard now matches `tm_id = ? OR CAST(id AS TEXT) = ?` so either form passes.
 
 ### Postmortem note
 
@@ -2874,7 +2874,7 @@ Audit after v1.10.160 turned up **five places** in the codebase that navigated t
 
 ### Fixed
 
-- **The double-tap Shift context-menu shortcut no longer fires while you're typing.** The detector was watching for any two Shift releases within 350 ms, with no awareness of whether the Shift had actually been used to type a shifted character in between. Touch-typing two consecutive capitalised characters quickly enough — "AB", "OK", "BRANTS", any acronym or capitalised word — would land two Shift releases inside the window and open the context menu on the focused widget mid-sentence. The filter now tracks whether any non-Shift key was pressed during each Shift hold; if so, that release is consumed and ignored for tap detection (and the tap timer is reset so the next genuine bare-Shift tap doesn't get spuriously paired with it). So the gesture now requires two **bare** Shift taps, the way it was always intended, and typing shifted characters never triggers it.
+- **The double-tap Shift context-menu shortcut no longer fires while you're typing.** The detector was watching for any two Shift releases within 350 ms, with no awareness of whether the Shift had actually been used to type a shifted character in between. Touch-typing two consecutive capitalised characters quickly enough — "AB", "OK", "ACME", any acronym or capitalised word — would land two Shift releases inside the window and open the context menu on the focused widget mid-sentence. The filter now tracks whether any non-Shift key was pressed during each Shift hold; if so, that release is consumed and ignored for tap detection (and the tap timer is reset so the next genuine bare-Shift tap doesn't get spuriously paired with it). So the gesture now requires two **bare** Shift taps, the way it was always intended, and typing shifted characters never triggers it.
 
 
 ## v1.10.153 – May 23, 2026
@@ -3498,7 +3498,7 @@ The v1.10.87 Term Picker (Ctrl+Shift+P) only treated *multiple termbase entries 
 
 `modules/term_picker_dialog.build_picker_matches` now also walks each match's `target_synonyms` list and adds them as synonym sub-rows under the same parent. When an entry both has its own synonyms AND shares its source word with another termbase's entry, all sources collapse under one parent (own-synonyms first, then the second entry's primary + its own synonyms) in the original first-seen order.
 
-Smoke-tested with a single PATENTS entry "met → complete with" carrying `target_synonyms=['comprising', 'including']` (produces 1 parent + 2 ▸-expandable sub-rows) and a mixed case where BRANTS "inrichting → device" with own-synonym "apparatus" is followed by PATENTS "inrichting → arrangement" (produces 1 parent + 2 sub-rows in source order).
+Smoke-tested with a single PATENTS entry "met → complete with" carrying `target_synonyms=['comprising', 'including']` (produces 1 parent + 2 ▸-expandable sub-rows) and a mixed case where ACME "inrichting → device" with own-synonym "apparatus" is followed by PATENTS "inrichting → arrangement" (produces 1 parent + 2 sub-rows in source order).
 
 
 ## v1.10.87 – May 18, 2026
@@ -3545,14 +3545,14 @@ The pre-v1.10.86 `+N` calculation was `len(translations) - 1`, which counted tar
 
 Fix: count only the entries in the translation stack that *don't* carry the `is_synonym=True` flag set by `build_matches_dict` when it inlines `target_synonyms`. Synonyms still appear in the +N popup with their own numbered shortcuts (Alt+8, Alt+9, …) so they're still insertable — they just don't bloat the on-chip badge any more. The ≡ corner indicator does the disclosure job on its own.
 
-Net effect: `complete with` now renders bare (no +N), matching Trados; `device +1` keeps its +1 because the two hits are from genuinely different termbases (BRANTS + PATENTS); chips with both extra entries *and* synonyms show a `+N` reflecting only the cross-entry count plus a ≡ for the synonyms.
+Net effect: `complete with` now renders bare (no +N), matching Trados; `device +1` keeps its +1 because the two hits are from genuinely different termbases (ACME + PATENTS); chips with both extra entries *and* synonyms show a `+N` reflecting only the cross-entry count plus a ≡ for the synonyms.
 
 
 ## v1.10.85 – May 18, 2026
 
 ### Fixed (TermLens synonym indicator no longer false-positives on chips that just have multiple termbase hits)
 
-The indigo ≡ corner indicator on a chip is supposed to mean "this entry has synonyms" — extra source spellings or extra target equivalents recorded in `termbase_synonyms` for that term. v1.10.83/v1.10.84 had a leftover fallback in the `has_synonyms` computation that *also* triggered the indicator whenever a chip had more than one translation in its stack, on the theory that the `+N` more-translations badge was "synonyms-ish". It's not. When BRANTS has "inrichting → device" and PATENTS has "apparatus → inrichting", that chip has `len(translations) == 2` — two unrelated termbase entries that happen to share a source word — but neither entry has any actual synonyms. The user got a misleading ≡ indicator promising synonyms they wouldn't find by right-clicking either entry.
+The indigo ≡ corner indicator on a chip is supposed to mean "this entry has synonyms" — extra source spellings or extra target equivalents recorded in `termbase_synonyms` for that term. v1.10.83/v1.10.84 had a leftover fallback in the `has_synonyms` computation that *also* triggered the indicator whenever a chip had more than one translation in its stack, on the theory that the `+N` more-translations badge was "synonyms-ish". It's not. When ACME has "inrichting → device" and PATENTS has "apparatus → inrichting", that chip has `len(translations) == 2` — two unrelated termbase entries that happen to share a source word — but neither entry has any actual synonyms. The user got a misleading ≡ indicator promising synonyms they wouldn't find by right-clicking either entry.
 
 Reported by a user: "the word inrichting = device has a synonym indicator. However, when I right click on the term and look at it and both of its different term-base entries, none of them have a synonym. 'verbinding = bond' also has a synonym indicator, but when I opened it, one of its term-base entries does have a synonym, so this one's correct."
 
@@ -3647,9 +3647,9 @@ Net effect: `met` chip now shows `complete with` (primary) in blue (PATENTS = ba
 
 User screenshot showed three remaining gaps vs the Trados TermLens that v1.10.77 didn't actually close:
 
-**1. Project termbase chip wasn't pink** even though the v1.10.77 sort tried to put it first. The user's project (BRANTS LTRI) marks its project termbase via `termbase_activation.priority = 1`, NOT via the `termbases.is_project_termbase` column. Workbench's `_build_termbase_index` correctly computes `ranking = 1` for such entries (the SQL `CASE` clause covers both signals), but my v1.10.77 sort key only checked `is_project_termbase` directly and ignored `ranking`. So with BRANTS (is_project_termbase=0, ranking=1) and PATENTS (is_project_termbase=0, ranking=0), both entries had the same `is_project_termbase` value and the sort fell back to `ranking` *ascending* — putting PATENTS (0) before BRANTS (1). Backwards. The chip displayed PATENTS' "apparatus" (blue) instead of BRANTS' "device" (pink).
+**1. Project termbase chip wasn't pink** even though the v1.10.77 sort tried to put it first. The user's project (ACME PROJ) marks its project termbase via `termbase_activation.priority = 1`, NOT via the `termbases.is_project_termbase` column. Workbench's `_build_termbase_index` correctly computes `ranking = 1` for such entries (the SQL `CASE` clause covers both signals), but my v1.10.77 sort key only checked `is_project_termbase` directly and ignored `ranking`. So with ACME (is_project_termbase=0, ranking=1) and PATENTS (is_project_termbase=0, ranking=0), both entries had the same `is_project_termbase` value and the sort fell back to `ranking` *ascending* — putting PATENTS (0) before ACME (1). Backwards. The chip displayed PATENTS' "apparatus" (blue) instead of ACME' "device" (pink).
 
-Fix: sort key now uses `not (t.get('ranking') == 1)` so any entry with `ranking == 1` (project termbase OR priority-1 activation, whichever the index builder caught) sorts first. Tiebreak by termbase name for stable ordering across ties. Verified by inspection: with the fix, BRANTS sorts first → `is_effective_project = (ranking == 1) = True` → chip renders pink → displays "device" as primary translation.
+Fix: sort key now uses `not (t.get('ranking') == 1)` so any entry with `ranking == 1` (project termbase OR priority-1 activation, whichever the index builder caught) sorts first. Tiebreak by termbase name for stable ordering across ties. Verified by inspection: with the fix, ACME sorts first → `is_effective_project = (ranking == 1) = True` → chip renders pink → displays "device" as primary translation.
 
 **2. Amber metadata dot was hidden under the shortcut badge.** v1.10.75 painted it at the top-right corner of the chip via `_ChipContainer.paintEvent`. Trouble is, Qt's children paint AFTER the parent's paintEvent — and the shortcut badge (laid out at the right edge of `target_layout` with a 1 px top margin) was rendered *on top of* the indicator I'd just painted. User report: "the little orange dot is underneath the number, not on the corner like in Trados".
 
@@ -3664,7 +3664,7 @@ Net effect: project termbase entries now actually display in pink, and the corne
 
 ### Changed (v1.10.78 "Editing:" dropdown now filters to active termbases only — matches Trados, and necessary for users with dozens or hundreds of termbases)
 
-The v1.10.78 dropdown deliberately skipped the activation filter so users could "see and edit related entries from inactive termbases too". A user with a large termbase collection (100+ termbases is realistic for a working translator with multiple long-term clients) pushed back immediately: the unfiltered query would dump every entry in the DB that happened to share the surface form, drowning the actually-relevant project termbase entries in noise. For the test entry "inrichting" the unfiltered query returned 4 entries (BEIJER + BRANTS-LTRI + BRANTS-PACC + PATENTS); only 2 of those are active for the current project (BRANTS-LTRI and PATENTS).
+The v1.10.78 dropdown deliberately skipped the activation filter so users could "see and edit related entries from inactive termbases too". A user with a large termbase collection (100+ termbases is realistic for a working translator with multiple long-term clients) pushed back immediately: the unfiltered query would dump every entry in the DB that happened to share the surface form, drowning the actually-relevant project termbase entries in noise. For the test entry "inrichting" the unfiltered query returned 4 entries (BEIJER + ACME-PROJ + ACME-CASE + PATENTS); only 2 of those are active for the current project (ACME-PROJ and PATENTS).
 
 This commit adds the activation filter.
 
@@ -3689,7 +3689,7 @@ The three-way OR in the activation clause is deliberate:
 
 **Project context** — the dialog walks the parent chain to find the main window's `current_project.id`, same pattern `setup_ui` uses for the caption query. If no project is active (e.g. dialog opened from a context without a loaded project — rare but defensible), the activation filter is silently skipped and the v1.10.78 unfiltered behaviour kicks in. Better to show extra entries than zero entries in that edge case.
 
-**Verified against the user's real DB**: for project_id `542263504` (their BRANTS LTRI project) and loaded entry 93174, the dropdown now shows exactly 2 entries (BRANTS-LTRI + PATENTS), matching what their Trados Edit Term Entry dialog shows for the same term. The 2 inactive-termbase entries (BEIJER, BRANTS-PACC) are correctly filtered out.
+**Verified against the user's real DB**: for project_id `542263504` (their ACME PROJ project) and loaded entry 93174, the dropdown now shows exactly 2 entries (ACME-PROJ + PATENTS), matching what their Trados Edit Term Entry dialog shows for the same term. The 2 inactive-termbase entries (BEIJER, ACME-CASE) are correctly filtered out.
 
 Net effect: dropdown stays clean and project-scoped regardless of how many other termbases the user has accumulated.
 
@@ -3703,7 +3703,7 @@ A user comparing the Workbench Edit Termbase Entry dialog to the Trados equivale
 **New dropdown at the top of the Edit Termbase Entry dialog.** Hidden when only one entry exists; shown when two or more sibling entries share this entry's surface form. Each item is labelled `"{termbase_name}: {source_term} → {target_term}"` so the user can see what they're picking before they pick it. Selecting a different item:
 
  - Updates `self.term_id` to the new entry's id.
- - Re-queries the new entry's termbase direction and **flips the column captions + synonym section labels** if the new entry's termbase is oriented differently (so e.g. switching from a BRANTS NL→EN entry to a PATENTS EN→NL entry flips "Dutch:" / "English:" caption order).
+ - Re-queries the new entry's termbase direction and **flips the column captions + synonym section labels** if the new entry's termbase is oriented differently (so e.g. switching from a ACME NL→EN entry to a PATENTS EN→NL entry flips "Dutch:" / "English:" caption order).
  - Clears the synonym lists (they're append-only without this, so the new entry would inherit the old's synonyms cosmetically).
  - Calls `load_term_data` to repopulate every field from the DB — including the metadata block, the abbreviations, the NT / forbidden checkboxes, and the synonym lists.
  - Updates the window title to show the new entry's id + termbase name.
@@ -3733,7 +3733,7 @@ Net effect: switching between related entries goes from "close dialog → open n
 
 A user posted a side-by-side comparison of the Workbench TermLens and the Trados TermLens for the same segment. Three concrete differences fixed here:
 
-**1. Project-termbase-first sort.** For the source term "inrichting" (which has entries in both the project termbase BRANTS and the background termbase PATENTS), Trados showed "device" (BRANTS, project) as the primary chip in pink; Workbench showed "apparatus" (PATENTS, background) in blue. Workbench was appending translations in iteration order — first match found wins — instead of sorting by project-termbase precedence the way Trados does.
+**1. Project-termbase-first sort.** For the source term "inrichting" (which has entries in both the project termbase ACME and the background termbase PATENTS), Trados showed "device" (ACME, project) as the primary chip in pink; Workbench showed "apparatus" (PATENTS, background) in blue. Workbench was appending translations in iteration order — first match found wins — instead of sorting by project-termbase precedence the way Trados does.
 
 `update_with_matches` now sorts every `matches_dict[key]` list before building chips:
 
@@ -4475,7 +4475,7 @@ Pattern is inspired by the AI Proofreader Reports tab in Supervertaler for Trado
   - **Patent-vs-legal disambiguation**: `DocumentAnalyzer.DOMAIN_KEYWORDS` extended with Dutch keywords for every domain (patent, legal, medical, technical, financial, marketing), plus a new `PATENT_MARKER_PATTERNS` list of high-signal markers (claim numbering, `volgens conclusie N`, `uitvoeringsvorm`, `stand der techniek`, `FIG.` references, EP/US/WO patent number citations). When 3+ distinct patent markers are present, domain is locked to 'patent' regardless of which domain has the highest keyword score — eliminates the failure mode where Dutch patents get misclassified as 'legal' and trigger BV/NV/Meester scaffolding.
 - The meta-prompt's OUTPUT INSTRUCTIONS section now also requires proper Markdown formatting in the generated prompt (`##` H2 headings per major section, `-` bullet lists, `**bold**`, proper `| ... |` table for the glossary), matching the format Supervertaler for Trados v4.19.110 just adopted. Both products' AutoPrompt outputs are now consistently formatted in the shared `prompt_library/` folder.
 - When the source contains no legal-entity markers (BV, NV, Meester, notaris, etc.), the meta-prompt now instructs the LLM to OMIT the LEGAL ENTITY AND TITLE HANDLING and STATUTORY REFERENCE PRESERVATION sections from the generated prompt — those sections were noise for a mechanical patent body where no entity names appear in running text.
-- Smoke-tested against the BRANTS LTRI-001-BE-EP source: all four collision clusters detected and resolved with EPO conventions; domain locked to 'patent' with 15 markers, confidence 111 (vs legal 6.5); doubled-space + hanging-conjunction defect caught verbatim; legal-entity scaffolding correctly identified as unneeded.
+- Smoke-tested against the ACME PROJ-001-BE-EP source: all four collision clusters detected and resolved with EPO conventions; domain locked to 'patent' with 15 markers, confidence 111 (vs legal 6.5); doubled-space + hanging-conjunction defect caught verbatim; legal-entity scaffolding correctly identified as unneeded.
 
 
 ## v1.10.43 – May 16, 2026
@@ -12309,7 +12309,7 @@ Insert glossary terms directly from TermView using keyboard shortcuts – a nove
     - Signal handler now ignores the first spurious `textChanged` event after widget creation
     - All subsequent real user edits are processed normally
     - Clean, minimal fix that doesn't interfere with Qt's event system
-  - **Testing:** Verified on BRANTS project (219 segments) - zero false TM saves during startup, filtering, and filter clearing
+  - **Testing:** Verified on ACME project (219 segments) - zero false TM saves during startup, filtering, and filter clearing
   - **Files Modified:** Supervertaler.py (lines 835, 11647-11651)
 
 **Impact:**

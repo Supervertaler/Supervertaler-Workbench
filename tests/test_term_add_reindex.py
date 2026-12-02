@@ -120,7 +120,7 @@ def termbase(mgr, name, source="nl", target="en", active=True, project=False):
 def win(db, mgr):
     """A built index over two active termbases with a few terms."""
     w = Window(db, mgr)
-    w.tb = termbase(mgr, "BRANTS", project=True)
+    w.tb = termbase(mgr, "ACME", project=True)
     w.other = termbase(mgr, "PATENTS")
     mgr.add_term(w.tb, "rotorkamer", "rotor chamber", source_lang="nl", target_lang="en")
     mgr.add_term(w.tb, "additief", "additive", source_lang="nl", target_lang="en")
@@ -245,7 +245,7 @@ def test_nothing_to_do(win):
 
 def test_no_index_yet_builds_it(db, mgr):
     w = Window(db, mgr)
-    tb = termbase(mgr, "BRANTS")
+    tb = termbase(mgr, "ACME")
     new = mgr.add_term(tb, "rotorkamer", "rotor chamber", source_lang="nl", target_lang="en")
     w._reindex_terms([new])
     assert w.full_builds() == 1 and sources(w) == ["rotorkamer"]

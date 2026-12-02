@@ -757,7 +757,7 @@ class TermBlock(QWidget):
             # to explicit source/target synonym lists. The previous
             # ``or len(self.translations) > 1`` fallback was wrong because
             # alternative translations from *different* termbases (e.g.
-            # BRANTS "inrichting → device" + PATENTS "apparatus → inrichting")
+            # ACME "inrichting → device" + PATENTS "apparatus → inrichting")
             # also produce ``len(translations) > 1`` without any of those
             # entries being synonyms — the +N badge already signals
             # "there are more options here", so the ≡ icon was redundant
@@ -2114,16 +2114,16 @@ class TermLensWidget(QWidget):
         # which is a column on the ``termbases`` table — but the
         # *project termbase* designation in practice comes from
         # ``termbase_activation.priority = 1`` for the current
-        # project, not from that column. So a user with BRANTS
+        # project, not from that column. So a user with ACME
         # marked as the project termbase via the activation table
         # (which is how the Termbases tab UI does it) had a
-        # BRANTS row with ``is_project_termbase = 0`` AND
+        # ACME row with ``is_project_termbase = 0`` AND
         # ``priority = 1`` — Workbench's index builder correctly
         # computed ``ranking = 1`` for it, but the v1.10.77 sort
         # ignored that and ended up putting PATENTS (ranking=0)
-        # before BRANTS (ranking=1) because lower ranking sorted
-        # first. Result: blue PATENTS chip instead of pink BRANTS
-        # chip on a project where BRANTS *was* the project
+        # before ACME (ranking=1) because lower ranking sorted
+        # first. Result: blue PATENTS chip instead of pink ACME
+        # chip on a project where ACME *was* the project
         # termbase. Reported by the user side-by-side with the
         # Trados TermLens which correctly showed pink. The fix is
         # to invert the ranking comparison (project-first means

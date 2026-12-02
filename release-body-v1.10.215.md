@@ -4,7 +4,7 @@ If you've been seeing confirmed segments fail to surface as TM matches, this is 
 
 ### What was wrong
 
-The "Target Translation Memory" dropdown in `Bulk Operations → Update Active TMs` was storing each TM's **integer primary key** as its combo data (e.g. `86` for `BRANTS`, `42` for `PATENTS`), which then got passed through to the SQLite insert as the row's `tm_id`. The editor's match panel, however, queries by **string `tm_id`** (e.g. `'brants_ursu_008_be_ep'`, `'patents'`). So every row written by `Update Active TMs` landed under a key the read path never asked about – the data was in the DB, just indexed under the wrong identifier.
+The "Target Translation Memory" dropdown in `Bulk Operations → Update Active TMs` was storing each TM's **integer primary key** as its combo data (e.g. `86` for `ACME`, `42` for `PATENTS`), which then got passed through to the SQLite insert as the row's `tm_id`. The editor's match panel, however, queries by **string `tm_id`** (e.g. `'acme_proj_008_be_ep'`, `'patents'`). So every row written by `Update Active TMs` landed under a key the read path never asked about – the data was in the DB, just indexed under the wrong identifier.
 
 The reason most users never noticed: the save-on-confirm path, which fires every time you confirm a segment, uses the string `tm_id` correctly. So newly-confirmed segments showed matches as expected. The mismatch only surfaced for segments confirmed **before** save-on-confirm could fire on them (e.g. segments confirmed in an older version, or with Write off, then later sent in bulk).
 

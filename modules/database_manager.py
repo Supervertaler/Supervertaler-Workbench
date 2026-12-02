@@ -1080,7 +1080,7 @@ class DatabaseManager:
         writes to phantom TMs.
 
         v1.10.214: the codebase carries TWO tm_id conventions in active use:
-          - string tm_id like 'patents' / 'brants_ursu_008_be_ep'
+          - string tm_id like 'patents' / 'acme_proj_008_be_ep'
             (save-on-confirm path passes this form)
           - integer PK of translation_memories stringified, like '42' / '86'
             (bulk "Update Active TMs" path passes THIS form, because its
