@@ -8,6 +8,8 @@
 
 See the [latest release notes](https://github.com/Supervertaler/Supervertaler-Workbench/releases/latest) for what changed in the most recent build.
 
+<img width="2560" height="1380" alt="image" src="https://github.com/user-attachments/assets/75b0c3e4-abe4-4d63-9c80-3fe89fbba1c0" />
+
 ---
 
 ## Download
