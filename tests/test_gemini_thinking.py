@@ -77,11 +77,10 @@ def client(model):
 
 
 @pytest.mark.parametrize("model, level", [
-    ("gemini-3.5-flash", "minimal"),
     ("gemini-3.5-flash-lite", "minimal"),
-    ("gemini-3.8-flash", "low"),        # "minimal" is a 400 on these three
+    ("gemini-3.8-flash", "low"),        # "minimal" is a 400 on these
     ("gemini-3.1-pro-preview", "low"),
-    ("gemini-4-argon", "low"),
+    ("gemini-4-carbon", "low"),
 ])
 def test_a_thinking_model_is_sent_its_level(google, model, level):
     text, usage = client(model).translate_with_usage("text", custom_prompt="Translate: text")
@@ -92,15 +91,36 @@ def test_a_thinking_model_is_sent_its_level(google, model, level):
     assert text == "de vertaling"                          # the thought part left out
 
 
-@pytest.mark.parametrize("model", ["gemini-3.1-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash",
-                                   "gemini-5-something-new"])
+@pytest.mark.parametrize("model", ["gemini-3.1-flash-lite", "gemini-5-something-new"])
 def test_other_models_stay_on_the_sdk_without_a_level(google, model):
-    # 2.5 uses a thinking budget, not a level; a model we don't know is not
-    # guessed at (a level it refuses would be an error on every call).
+    # A model we don't know is not guessed at (a level it refuses would be an
+    # error on every call).
     assert gemini_thinking_level(model) is None
     text, _ = client(model).translate_with_usage("text", custom_prompt="Translate: text")
     assert google.rest == [] and google.sdk == [model]
     assert text == "sdk vertaling"
+
+
+@pytest.mark.parametrize("saved, sent, level", [
+    ("gemini-2.5-pro", "gemini-3.8-flash", "low"),
+    ("gemini-2.5-flash", "gemini-3.5-flash-lite", "minimal"),
+    ("gemini-4-argon", "gemini-4-carbon", "low"),
+    ("gemini-3.7-flash", "gemini-3.8-flash", "low"),
+])
+def test_a_retired_model_is_sent_as_its_replacement_with_its_level(google, saved, sent, level):
+    client(saved).translate_with_usage("text", custom_prompt="Translate: text")
+    [call] = google.rest
+    assert call["url"].endswith(f"/models/{sent}:generateContent")
+    assert call["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": level}
+
+
+def test_3_5_flash_is_moved_to_3_6_flash_which_has_no_level_yet(google):
+    # Google routes 3.5 Flash to 3.6 Flash. Which levels 3.6 Flash accepts has
+    # not been checked (core sends it none either), so it is not guessed at:
+    # it thinks at Google's default. Pin it here and in core once checked.
+    assert gemini_thinking_level("gemini-3.5-flash") == "minimal"
+    client("gemini-3.5-flash").translate_with_usage("text", custom_prompt="Translate: text")
+    assert google.rest == [] and google.sdk == ["gemini-3.6-flash"]
 
 
 def test_translate_takes_the_same_route(google):
@@ -109,7 +129,7 @@ def test_translate_takes_the_same_route(google):
 
 
 def test_the_thinking_is_counted_in_what_the_call_cost(google):
-    _, usage = client("gemini-3.5-flash").translate_with_usage("text", custom_prompt="Translate: text")
+    _, usage = client("gemini-3.5-flash-lite").translate_with_usage("text", custom_prompt="Translate: text")
     assert usage == {"input_tokens": 120, "output_tokens": 38,
                      "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     [(args, _kw)] = google.ledger
@@ -135,7 +155,7 @@ def test_the_level_is_found_however_the_name_is_written():
 def test_an_error_from_google_is_reported_not_returned_as_a_translation(google):
     google.reply = Reply({"error": {"message": "Thinking level MINIMAL is not supported"}}, status=400)
     with pytest.raises(RuntimeError, match="Gemini REST error 400"):
-        client("gemini-3.5-flash").translate_with_usage("text", custom_prompt="Translate: text")
+        client("gemini-3.5-flash-lite").translate_with_usage("text", custom_prompt="Translate: text")
 
 
 def test_a_blocked_or_empty_reply_is_reported(google):
@@ -160,7 +180,7 @@ def test_every_gemini_3_or_later_in_settings_is_pinned():
     import re
     with open(os.path.join(REPO, "modules", "main_window", "settings.py"), encoding="utf-8") as f:
         listed = set(re.findall(r'"(gemini-[0-9][\w.-]*)', f.read()))
-    assert "gemini-4-argon" in listed
+    assert "gemini-4-carbon" in listed
     for model in sorted(listed - {"gemini-3.1-flash-lite"}):
         if model.startswith(("gemini-3", "gemini-4")):
             assert gemini_thinking_level(model), model

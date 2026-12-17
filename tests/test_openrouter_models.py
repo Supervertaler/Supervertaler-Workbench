@@ -9,6 +9,10 @@
    would have selected Sonnet 5.5, and the next save written that over it.
    A saved model is now matched exactly, and one that has left the list is
    shown as "your current model", as the OpenAI list already did.
+3. (Dec 2026, the plugins' 215) OpenRouter withdrew the free Qwen 3.8 27B
+   too. It left the list, and is not moved to the paid route of the same
+   model, which costs money nobody agreed to: a saved one is refused with a
+   message saying to choose another model (WITHDRAWN_MODELS).
 """
 
 from __future__ import annotations
@@ -27,16 +31,17 @@ from PyQt6.QtWidgets import QApplication, QComboBox
 from modules.llm_clients import LLMClient
 from modules.llm_pricing import estimate_cost
 
-# The plugins' OpenRouter list as of core 6893544 (Supervertaler for Trados).
+# The plugins' OpenRouter list as of core 5ac72d1 (Supervertaler for Trados 215).
 PLUGINS = [
     "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2",
-    "openai/gpt-6-astra", "openai/gpt-6.1-sol", "openai/gpt-6-luna",
-    "google/gemini-3.8-flash", "google/gemini-4-argon",
+    "openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna",
+    "google/gemini-3.8-flash", "google/gemini-4-carbon",
     "google/gemma-4-31b-it", "google/gemma-4-26b-a4b-it",
-    "mistralai/mistral-small-2603", "qwen/qwen3.8-27b:free",
-    "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash",
+    "mistralai/mistral-small-2603",
+    "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash",
 ]
 WITHDRAWN = "qwen/qwen3.6-plus:free"
+FREE_QWEN = "qwen/qwen3.8-27b:free"
 
 
 def read(path):
@@ -70,11 +75,12 @@ def test_settings_and_quicktrans_offer_the_same_list():
     assert quicktrans_list() == PLUGINS
 
 
-def test_the_withdrawn_free_model_is_offered_nowhere():
+@pytest.mark.parametrize("withdrawn", [WITHDRAWN, FREE_QWEN])
+def test_the_withdrawn_free_model_is_offered_nowhere(withdrawn):
     from app_sources import app_files   # Supervertaler.py and the files split out of it
-    for path in app_files() + [os.path.join("modules", "llm_clients.py"),
-                               os.path.join("modules", "chat_view_widget.py")]:
-        assert f'"{WITHDRAWN}' not in read(path), path
+    for path in app_files() + [os.path.join("modules", "chat_view_widget.py")]:
+        assert f'"{withdrawn}' not in read(path), path
+    assert withdrawn not in LLMClient.OPENROUTER_MODELS
 
 
 @pytest.mark.parametrize("model", PLUGINS)
@@ -115,6 +121,7 @@ def what_saving_writes(combo):
     "anthropic/claude-sonnet-5",    # the old default: a prefix of Sonnet 5.5's ID
     "anthropic/claude-opus-5",
     WITHDRAWN,
+    FREE_QWEN,                      # shown as it is; translating with it says why not
     "x-ai/grok-4.3",                # typed in by the user
 ])
 def test_a_saved_model_that_left_the_list_is_kept(S, saved):

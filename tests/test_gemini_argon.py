@@ -6,6 +6,11 @@ the plugins' shared core's (LlmModels.cs, pricing.json, TokenEstimator.cs;
 pinned there in GeminiPricingTests): $4 / $20 per million tokens from
 1 Dec 2026 ($2 / $10 until 30 Nov, so costs shown until then err high),
 and cache reads at 0.05x the input rate. The Gemini default is unchanged.
+
+From 15 Dec 2026 Google routes Argon to Gemini 4 Carbon, at the same rates, and
+new projects cannot call Argon at all. So Carbon replaced it in every list
+(213 in the plugins), and a saved Argon is moved to Carbon (RETIRED_MODELS).
+Argon keeps its price, for costs already recorded.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from modules.llm_clients import LLMClient
 from modules.llm_pricing import compute_actual_cost, estimate_cost
 
 ARGON = "gemini-4-argon"
+CARBON = "gemini-4-carbon"
 M = 1_000_000
 
 
@@ -30,6 +36,10 @@ M = 1_000_000
     (ARGON, M, 0, 0, 4.00),                 # input $4/MTok
     (ARGON, 0, 0, M, 20.00),                # output $20/MTok
     (ARGON, 0, M, 0, 0.20),                 # cache read, 0.05x
+    (CARBON, M, 0, 0, 4.00),                # Carbon: the same rates
+    (CARBON, 0, 0, M, 20.00),
+    (CARBON, 0, M, 0, 0.20),
+    ("google/" + CARBON, 0, M, 0, 0.20),
     ("google/" + ARGON, 0, M, 0, 0.20),     # the same through OpenRouter
     ("gemini-3.1-pro-preview", 0, M, 0, 0.50),   # Gemini 3 keeps 0.25x
 ])
@@ -44,10 +54,21 @@ def test_argon_is_priced_directly_and_through_openrouter():
     assert estimate_cost("openrouter", "google/" + ARGON, M, M) == pytest.approx(24.00)
 
 
-def test_argon_takes_images_and_is_sent_a_temperature():
-    assert LLMClient.model_supports_vision("gemini", ARGON)
-    # Trados sends Argon 0.3 too (checked 29 Oct 2026).
-    assert LLMClient(api_key="x", provider="gemini", model=ARGON).temperature == 0.3
+def test_carbon_takes_images_and_is_sent_a_temperature():
+    assert LLMClient.model_supports_vision("gemini", CARBON)
+    assert LLMClient.model_supports_vision("gemini", ARGON)     # a saved one, before it is moved
+    # Trados sends Argon and Carbon 0.3 too.
+    assert LLMClient(api_key="x", provider="gemini", model=CARBON).temperature == 0.3
+
+
+@pytest.mark.parametrize("provider, saved, now", [
+    ("gemini", ARGON, CARBON),
+    ("openrouter", "google/" + ARGON, "google/" + CARBON),
+])
+def test_a_saved_argon_is_sent_as_carbon(provider, saved, now):
+    client = LLMClient(api_key="x", provider=provider, model=saved)
+    assert client.model == now
+    assert client.temperature == 0.3
 
 
 def test_the_gemini_default_is_3_8_flash_as_in_the_plugins():
@@ -72,10 +93,12 @@ GEMINI_LISTS = [
 
 
 @pytest.mark.parametrize("where, path, pattern", GEMINI_LISTS, ids=[w for w, *_ in GEMINI_LISTS])
-def test_every_gemini_list_offers_argon(where, path, pattern):
+def test_every_gemini_list_offers_carbon_not_argon(where, path, pattern):
     blocks = re.findall(pattern, read(path), re.S)
     assert len(blocks) == 1, f"{where}: the list was not found"
-    assert re.search(rf"[\"']{ARGON}[\"' ]", blocks[0]), f"{where} lacks {ARGON}"
+    assert re.search(rf"[\"']{CARBON}[\"' ]", blocks[0]), f"{where} lacks {CARBON}"
+    for retired in (ARGON, "gemini-2.5-pro", "gemini-3.5-flash"):
+        assert not re.search(rf"[\"']{retired}[\"' ]", blocks[0]), f"{where} still offers {retired}"
 
 
 def test_settings_recommends_3_8_flash_first():

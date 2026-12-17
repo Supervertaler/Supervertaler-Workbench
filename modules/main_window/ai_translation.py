@@ -262,7 +262,7 @@ class AITranslationMixin:
         except Exception as e:
             self.log(f"❌ Error showing MT Quick Popup: {e}")
 
-    def _resolve_provider_model(self, settings, provider, default='gpt-6.1-sol'):
+    def _resolve_provider_model(self, settings, provider, default='gpt-6.2-sol'):
         """Resolve the model name for a provider.
 
         For ``custom_openai`` the active profile's model is the single source
@@ -313,7 +313,7 @@ class AITranslationMixin:
         try:
             settings = self.load_llm_settings()
             provider = settings.get('provider', 'openai')
-            model = self._resolve_provider_model(settings, provider, 'gpt-6.1-sol')
+            model = self._resolve_provider_model(settings, provider, 'gpt-6.2-sol')
             
             # Format nicely
             if provider == 'ollama':
@@ -965,7 +965,7 @@ class AITranslationMixin:
         settings = self.load_llm_settings()
         llm_provider = settings.get('provider', 'openai')
         model_key = f'{llm_provider}_model'
-        llm_model = settings.get(model_key, 'gpt-6.1-sol')
+        llm_model = settings.get(model_key, 'gpt-6.2-sol')
         
         llm_info = QLabel(f"📊 Using: {llm_provider.title()} ({llm_model})")
         llm_info.setStyleSheet("color: #666; font-size: 9pt; padding: 5px 0;")
@@ -1583,7 +1583,7 @@ class AITranslationMixin:
         """Load LLM settings from user preferences"""
         defaults = {
             'provider': 'openai',
-            'openai_model': 'gpt-6.1-sol',
+            'openai_model': 'gpt-6.2-sol',
             'claude_model': 'claude-sonnet-5-5',
             'gemini_model': 'gemini-3.8-flash',
             'ollama_model': 'translategemma:12b',
@@ -1605,6 +1605,15 @@ class AITranslationMixin:
             # Ensure new keys exist for older configs
             for k, v in defaults.items():
                 saved.setdefault(k, v)
+            # A saved model its provider has retired is read as its replacement
+            # (llm_clients.RETIRED_MODELS), so Settings, the status bar and the
+            # request all show the model that will answer. Saved back unchanged
+            # until the user next saves AI Settings; a withdrawn model with no
+            # replacement stays, and translating with it says to choose another.
+            from modules.llm_clients import current_model_id
+            for k, v in list(saved.items()):
+                if k.endswith('_model') and isinstance(v, str):
+                    saved[k] = current_model_id(k[:-len('_model')], v)
             # Auto-migrate: old single-field config → profiles
             if not saved.get('custom_openai_profiles') and saved.get('custom_openai_endpoint'):
                 api_keys = self.load_api_keys() if hasattr(self, 'load_api_keys') else {}
@@ -1848,7 +1857,7 @@ class AITranslationMixin:
         provider = settings.get('provider', 'openai')
         
         # Get model based on provider (active profile wins for custom_openai)
-        model = self._resolve_provider_model(settings, provider, 'gpt-6.1-sol')
+        model = self._resolve_provider_model(settings, provider, 'gpt-6.2-sol')
 
         # Ollama and custom_openai don't strictly need API keys
         if provider == 'ollama':
@@ -2700,7 +2709,7 @@ class AITranslationMixin:
             # Use stored settings from previous pass - skip dialog entirely
             translation_provider_type = getattr(self, '_batch_provider_type', 'LLM')
             translation_provider_name = getattr(self, '_batch_provider_name', 'openai')
-            model = getattr(self, '_batch_model', 'gpt-6.1-sol')
+            model = getattr(self, '_batch_model', 'gpt-6.2-sol')
             tm_exact_only = getattr(self, '_batch_tm_exact_only', False)  # Retrieve TM exact-only setting
             api_keys = self.load_api_keys()
             settings = self.load_llm_settings()
@@ -2825,7 +2834,7 @@ class AITranslationMixin:
             settings = self.load_llm_settings()
             llm_provider = settings.get('provider', 'openai')
             model_key = f'{llm_provider}_model'
-            llm_model = settings.get(model_key, 'gpt-6.1-sol')
+            llm_model = settings.get(model_key, 'gpt-6.2-sol')
 
             if llm_provider == 'custom_openai':
                 profile = self._get_active_custom_profile(settings)
@@ -3517,7 +3526,7 @@ class AITranslationMixin:
             api_key_value = profile_key or api_key_value or 'not-needed'
 
         # Get model based on provider (active profile wins for custom_openai)
-        model = self._resolve_provider_model(settings, provider, 'gpt-6.1-sol')
+        model = self._resolve_provider_model(settings, provider, 'gpt-6.2-sol')
 
         # Get languages
         source_lang = getattr(self.current_project, 'source_lang', 'en')
@@ -4268,7 +4277,7 @@ class AITranslationMixin:
                         from modules.llm_clients import LLMClient
                         self.log("🧠 DIRECT LLM SEARCH: LLMClient imported for OpenAI")
                         
-                        openai_model = settings.get('openai_model', 'gpt-6.1-sol')
+                        openai_model = settings.get('openai_model', 'gpt-6.2-sol')
                         self.log(f"🧠 DIRECT LLM SEARCH: Using OpenAI model: {openai_model}")
                         client = LLMClient(
                             api_key=api_keys['openai'],
