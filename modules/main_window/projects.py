@@ -1928,7 +1928,7 @@ class ProjectsMixin:
             import html as _html
             llm_settings = self.load_llm_settings()
             provider = llm_settings.get('provider', 'openai')
-            model = self._resolve_provider_model(llm_settings, provider, 'gpt-6.1-sol')
+            model = self._resolve_provider_model(llm_settings, provider, 'gpt-6.2-sol')
             provider_names = {
                 'openai': "OpenAI", 'claude': "Anthropic Claude", 'gemini': "Google Gemini",
                 'mistral': "Mistral AI", 'deepseek': "DeepSeek", 'openrouter': "OpenRouter",

@@ -367,10 +367,12 @@ def _sanitize_ollama_endpoint(endpoint: str) -> str:
 # short segment can cost many times its translation. These are the levels the
 # Trados plugin sends (core LlmModels.cs, checked against the live API on 29 Oct
 # 2026): "minimal" where the model accepts it, else "low" - "minimal" is a 400
-# on 3.8 Flash, 3.1 Pro and 4 Argon. Any other model gets no level, because one
+# on 3.8 Flash, 3.1 Pro and 4 Argon, and Carbon takes the same levels as Argon
+# (core LlmModels.cs, 213). Argon stays here for a saved one sent before
+# RETIRED_MODELS moves it, and on OpenRouter, which still lists it. Any other model gets no level, because one
 # it does not accept is an error: older models (2.5) use a thinking budget
 # instead, and a new model is not guessed at.
-_GEMINI_LOW_THINKING = ("gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-4-argon")
+_GEMINI_LOW_THINKING = ("gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-4-argon", "gemini-4-carbon")
 
 
 def gemini_thinking_level(model: str) -> Optional[str]:
@@ -400,6 +402,79 @@ def openrouter_reasoning_effort(model: str) -> Optional[str]:
     return gemini_thinking_level(name[len("google/"):])
 
 
+# Model ids the provider has shut down or now routes elsewhere, and what each
+# moves to: the provider's own named replacement. The same table as the Trados
+# and memoQ plugins' (core LlmModels.RetiredModels, 215), so a saved setting from
+# any of them turns into a model that answers instead of an error. Superseded
+# models that still answer are NOT here: they keep working as saved. Keys are
+# matched without regard to case or surrounding spaces.
+RETIRED_MODELS = {
+    # Google (aistudio.google.com/docs/deprecations, checked 2026-12-12/17):
+    # 2.5 shut down on 1 Dec, Argon routes to Carbon from 15 Dec, and 3.7 Flash
+    # and 3 Flash Preview already route to the model named. Not 3.5 Flash,
+    # which Google routes to 3.6 Flash too (Michael, 17 Dec): it is sent
+    # thinking level "minimal", 3.6 has none checked, so moving it would think
+    # at Google's default and bill for it. 3 Flash Preview has no level either way.
+    "gemini-2.5-pro": "gemini-3.8-flash",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-4-argon": "gemini-4-carbon",
+    "gemini-3.7-flash": "gemini-3.8-flash",
+    "gemini-3-flash-preview": "gemini-3.6-flash",
+    "google/gemini-2.5-pro": "google/gemini-3.8-flash",
+    "google/gemini-2.5-flash": "google/gemini-3.5-flash-lite",
+    "google/gemini-4-argon": "google/gemini-4-carbon",
+    # OpenAI (developers.openai.com/api/docs/deprecations, checked 2026-12-17):
+    # GPT-5 and 5 Mini shut down 11 Dec, o4-mini 23 Oct, the GPT-4.1 and 4o
+    # models on 14 Jan 2027 (moved now, Michael 17 Dec).
+    "gpt-5": "gpt-6.2-sol",
+    "gpt-5-mini": "gpt-6.1-terra",
+    "o4-mini": "gpt-5.6-terra",
+    "gpt-4.1": "gpt-6-luna",
+    "gpt-4.1-mini": "gpt-6-luna",
+    "gpt-4o": "gpt-6-luna",
+    "gpt-4o-mini": "gpt-6-luna",
+    # Anthropic (platform.claude.com model-deprecations, checked 2026-12-17):
+    # Sonnet 4.5 retired 30 Nov, Opus 4.5 retires 22 Jan 2027.
+    "claude-sonnet-4-5": "claude-sonnet-5-5",
+    "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
+    "claude-opus-4-5": "claude-opus-5-5",
+    "claude-opus-4-5-20251101": "claude-opus-5-5",
+    # DeepSeek: "deepseek-v4-flash" is a legacy name for a retired model.
+    "deepseek-v4-flash": "deepseek-flash",
+    # Mistral's Large 4 page names "mistral-large", not "-latest".
+    "mistral-large-latest": "mistral-large",
+}
+
+# Model ids withdrawn with nothing to move them to: a request for one is refused
+# before it is sent, saying why. The free Qwen is not moved to the paid route of
+# the same model, which costs money the user never agreed to (Michael, 17 Dec).
+WITHDRAWN_MODELS = {
+    "qwen/qwen3.8-27b:free": "OpenRouter has withdrawn the free Qwen 3.8 27B model (qwen/qwen3.8-27b:free).",
+}
+
+# The user's own servers name their models as they like (an Azure deployment
+# may well be called "gpt-5"): never rewritten or refused.
+_OWN_SERVER_PROVIDERS = ("ollama", "custom_openai")
+
+
+def current_model_id(provider: Optional[str], model: Optional[str]) -> Optional[str]:
+    """The id to use for a saved or requested model: its replacement when the
+    provider has retired it (RETIRED_MODELS), otherwise the id as given. Never
+    for Ollama or a custom endpoint. None and "" pass through."""
+    if not model or (provider or "").lower() in _OWN_SERVER_PROVIDERS:
+        return model
+    return RETIRED_MODELS.get(model.strip().lower(), model)
+
+
+def withdrawn_model_notice(provider: Optional[str], model: Optional[str]) -> Optional[str]:
+    """Why a withdrawn model cannot be used and what to do; None when it can
+    (or for Ollama or a custom endpoint)."""
+    if not model or (provider or "").lower() in _OWN_SERVER_PROVIDERS:
+        return None
+    why = WITHDRAWN_MODELS.get(model.strip().lower())
+    return why + " It is no longer available: choose another model in Settings." if why else None
+
+
 @dataclass
 class LLMConfig:
     """Configuration for LLM client"""
@@ -415,10 +490,10 @@ class LLMClient:
 
     # Default models for each provider
     DEFAULT_MODELS = {
-        "openai": "gpt-6.1-sol",  # GPT-6.1 Sol - the middle of OPENAI_MODELS, not its first
+        "openai": "gpt-6.2-sol",  # GPT-6.2 Sol - the middle of OPENAI_MODELS, not its first
         "claude": "claude-sonnet-5-5",  # Claude Sonnet 5.5 (older IDs still selectable)
         "gemini": "gemini-3.8-flash",  # Gemini 3.8 Flash, as in the Trados and memoQ plugins (26 Nov 2026)
-        "mistral": "mistral-large-latest",  # Mistral Large (flagship)
+        "mistral": "mistral-large",  # Mistral Large 4 (flagship)
         "deepseek": "deepseek-v4-pro",  # DeepSeek V4 Pro (flagship)
         "ollama": "translategemma:12b",  # Local LLM via Ollama - purpose-built translation model
         "custom_openai": "custom-model",  # Custom OpenAI-compatible endpoint
@@ -427,7 +502,7 @@ class LLMClient:
 
     # Available Mistral models with descriptions
     MISTRAL_MODELS = {
-        "mistral-large-latest": {
+        "mistral-large": {
             "name": "Mistral Large",
             "description": "Flagship model – top-tier reasoning and multilingual quality",
             "strengths": ["Multilingual", "Complex reasoning", "High accuracy"],
@@ -449,8 +524,8 @@ class LLMClient:
             "strengths": ["Multilingual", "Complex reasoning", "High accuracy"],
             "use_case": "Recommended for most translation tasks"
         },
-        "deepseek-v4-flash": {
-            "name": "DeepSeek V4 Flash",
+        "deepseek-flash": {
+            "name": "DeepSeek Flash (V4.1)",
             "description": "Fast and cost-effective – great for high-volume translation",
             "strengths": ["Fast", "Cost-effective", "Multilingual"],
             "use_case": "Best for large projects where speed and cost matter"
@@ -463,8 +538,11 @@ class LLMClient:
     # the first is the default. Superseded entries (Claude Sonnet 5 and Opus 5,
     # Gemini 3.1 Pro, Gemini 3 Flash) left the list but not pricing.json, so a
     # saved one still runs, is still costed, and Settings shows it as "your
-    # current model". Qwen 3.6 Plus (Free) left because OpenRouter withdrew it:
-    # choosing it failed.
+    # current model". Qwen 3.6 Plus (Free) and Qwen 3.8 27B (Free) left because
+    # OpenRouter withdrew them: choosing one failed (a saved free Qwen 3.8 is
+    # refused with an explanation, WITHDRAWN_MODELS). Checked against
+    # openrouter.ai/api/v1/models on 2026-12-17, when GPT-6.3 Astra, GPT-6.2 Sol,
+    # Gemini 4 Carbon and the unpinned DeepSeek V4.1 Flash came in.
     # OpenRouter is an API gateway – users can also type any model ID from openrouter.ai/models
     OPENROUTER_MODELS = {
         "anthropic/claude-sonnet-5.5": {
@@ -485,15 +563,15 @@ class LLMClient:
             "strengths": ["Hardest translation problems", "Deepest reasoning", "1M context"],
             "use_case": "The hardest work, when cost is secondary"
         },
-        "openai/gpt-6-astra": {
-            "name": "GPT-6 Astra",
+        "openai/gpt-6.3-astra": {
+            "name": "GPT-6.3 Astra",
             "description": "OpenAI's most capable model – 1M context",
             "strengths": ["Complex reasoning", "Multilingual", "Highest accuracy"],
             "use_case": "The hardest work, when cost is secondary"
         },
-        "openai/gpt-6.1-sol": {
-            "name": "GPT-6.1 Sol",
-            "description": "Close to Astra's quality at a fifth of its price – 1M context",
+        "openai/gpt-6.2-sol": {
+            "name": "GPT-6.2 Sol",
+            "description": "OpenAI's balance of quality and cost – 1M context",
             "strengths": ["Complex reasoning", "Multilingual", "High accuracy"],
             "use_case": "Recommended OpenAI model for most translation tasks"
         },
@@ -509,9 +587,9 @@ class LLMClient:
             "strengths": ["Fast", "Cost-effective", "Multilingual"],
             "use_case": "High-volume translation"
         },
-        "google/gemini-4-argon": {
-            "name": "Gemini 4 Argon",
-            "description": "Google's most capable model, 1M context",
+        "google/gemini-4-carbon": {
+            "name": "Gemini 4 Carbon",
+            "description": "Google's strongest reasoning model, 1M context",
             "strengths": ["Multilingual", "Large context", "Highest accuracy"],
             "use_case": "Hard translation work"
         },
@@ -533,20 +611,14 @@ class LLMClient:
             "strengths": ["European languages", "Fast", "Cost-effective"],
             "use_case": "European language translation"
         },
-        "qwen/qwen3.8-27b:free": {
-            "name": "Qwen 3.8 27B (Free)",
-            "description": "Free and rate-limited – providers of free models may keep what you send, so not for confidential work",
-            "strengths": ["Free", "Multilingual"],
-            "use_case": "Testing, never confidential work"
-        },
         "deepseek/deepseek-v4-pro": {
             "name": "DeepSeek V4 Pro",
             "description": "DeepSeek flagship – strong multilingual, competitive pricing",
             "strengths": ["Multilingual", "Complex reasoning", "Cost-effective"],
             "use_case": "General translation via OpenRouter"
         },
-        "deepseek/deepseek-v4-flash": {
-            "name": "DeepSeek V4 Flash",
+        "deepseek/deepseek-v4.1-flash": {
+            "name": "DeepSeek V4.1 Flash",
             "description": "DeepSeek fast – great for high-volume translation",
             "strengths": ["Fast", "Cost-effective", "Multilingual"],
             "use_case": "High-volume translation via OpenRouter"
@@ -625,6 +697,8 @@ class LLMClient:
     VISION_MODELS = {
         # Superseded models stay here: a saved choice keeps its image support.
         "openai": [
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
             "gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6-luna",
@@ -644,33 +718,36 @@ class LLMClient:
         "gemini": [
             "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
+            "gemini-4-carbon",
+            "gemini-3.6-flash",
             "gemini-3.1-flash-lite",
+            "gemini-3.1-pro-preview",
+            # Retired or superseded, kept for a saved id checked before the
+            # client is made.
             "gemini-3.5-flash",
             "gemini-2.5-pro",
-            "gemini-3.1-pro-preview",
             "gemini-4-argon"
         ]
     }
 
     # OpenAI's three current tiers, most capable to cheapest - the three OpenAI
     # itself offers as its main choices (developers.openai.com/api/docs/models,
-    # checked 2026-10-07). Michael's rule (2026-10-07): the best and latest three,
-    # most expensive first, the middle one the default - as in the Trados and memoQ
-    # plugins. All are reasoning models, sent no temperature. A saved older model
-    # (GPT-5.5, GPT-5.4 Mini) still runs and is still costed (pricing.json keeps it).
+    # checked 2026-12-17: GPT-6.3 Astra, GPT-6.2 Sol, GPT-6 Luna). Michael's rule
+    # (2026-10-07): the best and latest three, most expensive first, the middle
+    # one the default - as in the Trados and memoQ plugins. All are reasoning
+    # models, sent no temperature. A saved older model (GPT-6 Astra, GPT-6.1 Sol,
+    # GPT-5.5) still runs and is still costed (pricing.json keeps it).
     OPENAI_MODELS = {
-        "gpt-6-astra": {
-            "name": "GPT-6 Astra",
-            "description": "OpenAI's most capable model ($10/$50), 1M context",
-            "released": "2026-09-04",
+        "gpt-6.3-astra": {
+            "name": "GPT-6.3 Astra",
+            "description": "OpenAI's most capable model ($8/$40), 1M context",
             "strengths": ["Hardest translation problems", "Complex reasoning", "Highest accuracy", "1M context"],
-            "pricing": {"input": 10, "output": 50},  # USD per million tokens
+            "pricing": {"input": 8, "output": 40},  # USD per million tokens
             "use_case": "For the hardest work, when cost is secondary"
         },
-        "gpt-6.1-sol": {
-            "name": "GPT-6.1 Sol",
-            "description": "Close to Astra's quality at a fifth of its price ($2/$10), 1M context",
-            "released": "2026-09-29",
+        "gpt-6.2-sol": {
+            "name": "GPT-6.2 Sol",
+            "description": "OpenAI's balance of quality and cost ($2/$10), 1M context",
             "strengths": ["General translation", "Complex reasoning", "Multilingual", "1M context"],
             "pricing": {"input": 2, "output": 10},  # USD per million tokens
             "use_case": "Recommended for most translation tasks"
@@ -853,7 +930,9 @@ class LLMClient:
         """
         self.provider = provider.lower()
         self.api_key = api_key
-        self.model = model or self.DEFAULT_MODELS.get(self.provider)
+        # A model the provider has retired goes to its replacement here, so a
+        # setting saved long ago or a typed-in id gets an answer, not an error.
+        self.model = current_model_id(self.provider, model or self.DEFAULT_MODELS.get(self.provider))
         self.max_tokens = max_tokens
         self.base_url = base_url
         self.http_proxy = http_proxy  # e.g. "http://user:pass@127.0.0.1:8080"
@@ -1143,6 +1222,10 @@ class LLMClient:
 
         Returns (text, {}) if usage data is unavailable.
         """
+        # A withdrawn model fails here, saying why, rather than at the provider.
+        withdrawn = withdrawn_model_notice(self.provider, self.model)
+        if withdrawn:
+            raise ValueError(withdrawn)
         if custom_prompt:
             prompt = custom_prompt
         else:

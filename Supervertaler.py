@@ -3939,7 +3939,7 @@ class SupervertalerQt(TrayMixin, WindowShellMixin, MTEnginesMixin, FirstRunMixin
                         self.log("🧠 PROGRESSIVE LLM: Attempting OpenAI translation...")
                         from modules.llm_clients import LLMClient
                         
-                        openai_model = settings.get('openai_model', 'gpt-6.1-sol')
+                        openai_model = settings.get('openai_model', 'gpt-6.2-sol')
                         client = LLMClient(
                             api_key=api_keys['openai'],
                             provider='openai',

@@ -406,19 +406,19 @@ class SettingsMixin:
         model_layout.addWidget(openai_model_label)
         
         openai_combo = QComboBox()
-        # OpenAI's three current tiers, most capable first; GPT-6.1 Sol is the
+        # OpenAI's three current tiers, most capable first; the middle one is the
         # default (Michael, 2026-10-07), as in the Trados and memoQ plugins.
         openai_combo.addItems([
-            "gpt-6-astra (Premium)",
-            "gpt-6.1-sol (Recommended)",
+            "gpt-6.3-astra (Premium)",
+            "gpt-6.2-sol (Recommended)",
             "gpt-6-luna (Budget)"
         ])
         openai_combo.setToolTip(
-            "GPT-6 Astra: OpenAI's most capable model, for the hardest work ($10/$50 per million tokens).\n"
-            "GPT-6.1 Sol: close to Astra's quality at a fifth of its price ($2/$10).\n"
+            "GPT-6.3 Astra: OpenAI's most capable model, for the hardest work ($8/$40 per million tokens).\n"
+            "GPT-6.2 Sol: OpenAI's balance of quality and cost ($2/$10).\n"
             "GPT-6 Luna: the cheapest, for high-volume work ($0.10/$0.50)."
         )
-        current_openai_model = settings.get('openai_model', 'gpt-6.1-sol')
+        current_openai_model = settings.get('openai_model', 'gpt-6.2-sol')
         # A saved model that has left the list is shown rather than replaced: the
         # combo cannot be typed in, so falling back to the first entry meant the
         # next save switched the user to Astra, the dearest.
@@ -475,26 +475,24 @@ class SettingsMixin:
         model_layout.addWidget(gemini_model_label)
         
         gemini_combo = QComboBox()
-        # Gemini 4 Argon as in the Trados and memoQ plugins (since release 203).
+        # Gemini 4 Carbon as in the Trados and memoQ plugins (213); Gemini 2.5,
+        # 3.5 Flash and 4 Argon left when Google retired them (a saved one is
+        # moved on by llm_clients.RETIRED_MODELS).
         gemini_combo.addItems([
             "gemini-3.8-flash (Recommended - Newest Flash, Strong Quality)",
             "gemini-3.5-flash-lite (Budget - Newer Flash-Lite)",
+            "gemini-4-carbon (Top Quality - Smartest Gemini)",
             "gemini-3.1-flash-lite (Older Flash-Lite - Fast & Economical)",
-            "gemini-3.5-flash (Older Flash - Higher Cost)",
-            "gemini-2.5-pro (Premium - Complex Reasoning)",
             "gemini-3.1-pro-preview (Premium - Previous Pro)",
-            "gemini-4-argon (Top Quality - Smartest Gemini)",
             "gemma-4-26b-a4b-it (Open Model - Lightweight)"
         ])
         gemini_combo.setToolTip(
-            "Gemini 3.1 Flash-Lite: Fast and economical – great for routine translation.\n"
-            "Gemini 3.5 Flash-Lite: newer Flash-Lite ($0.30/$2.50 per million tokens).\n"
-            "Gemini 3.8 Flash: newest Flash, strong quality ($0.75/$3.75 until end 2026), 1M context.\n"
-            "Gemini 3.5 Flash: older Flash – twice the price of 3.8 Flash.\n"
-            "Gemini 2.5 Pro: Premium for complex problems.\n"
-            "Gemini 3.1 Pro Preview: the Pro before Gemini 4 Argon.\n"
-            "Gemini 4 Argon: Google's most capable model ($4/$20 per million tokens,\n"
-            "  $2/$10 until 30 Nov 2026), 1M context.\n"
+            "Gemini 3.8 Flash: newest Flash, strong quality, 1M context ($0.75/$3.75 per million\n"
+            "  tokens until the end of 2026, then $1.50/$7.50).\n"
+            "Gemini 3.5 Flash-Lite: newer Flash-Lite ($0.30/$2.50).\n"
+            "Gemini 4 Carbon: Google's strongest reasoning model ($4/$20), 1M context.\n"
+            "Gemini 3.1 Flash-Lite: older Flash-Lite, fast and economical (until May 2027).\n"
+            "Gemini 3.1 Pro Preview: the Pro before Gemini 4.\n"
             "Gemma 4 26B MoE: Google's open model, lightweight and capable."
         )
         _select_saved_model(gemini_combo, settings.get('gemini_model', 'gemini-3.8-flash'))
@@ -509,14 +507,14 @@ class SettingsMixin:
 
         mistral_combo = QComboBox()
         mistral_combo.addItems([
-            "mistral-large-latest (Recommended - Flagship)",
+            "mistral-large (Recommended - Flagship)",
             "mistral-small-latest (Fast & Cost-Effective)"
         ])
         mistral_combo.setToolTip(
             "Mistral Large: Flagship model, top-tier reasoning and multilingual quality.\n"
             "Mistral Small: Fast and cost-effective, great for high-volume translation."
         )
-        _select_saved_model(mistral_combo, settings.get('mistral_model', 'mistral-large-latest'))
+        _select_saved_model(mistral_combo, settings.get('mistral_model', 'mistral-large'))
         mistral_combo.setEnabled(mistral_radio.isChecked())
         model_layout.addWidget(mistral_combo)
 
@@ -529,7 +527,7 @@ class SettingsMixin:
         deepseek_combo = QComboBox()
         deepseek_combo.addItems([
             "deepseek-v4-pro (Recommended - Flagship)",
-            "deepseek-v4-flash (Fast & Cost-Effective)"
+            "deepseek-flash (Fast & Cost-Effective)"
         ])
         deepseek_combo.setToolTip(
             "DeepSeek V4 Pro: Flagship – top-tier reasoning and multilingual quality.\n"
@@ -554,23 +552,21 @@ class SettingsMixin:
             "anthropic/claude-sonnet-5.5 (Recommended)",
             "anthropic/claude-opus-5.5 (Premium)",
             "anthropic/claude-fable-5.2 (Maximum - 2x Opus Price)",
-            "openai/gpt-6-astra (OpenAI's most capable)",
-            "openai/gpt-6.1-sol (OpenAI recommended)",
+            "openai/gpt-6.3-astra (OpenAI's most capable)",
+            "openai/gpt-6.2-sol (OpenAI recommended)",
             "openai/gpt-6-luna (OpenAI's cheapest)",
             "google/gemini-3.8-flash (Fast Gemini)",
-            "google/gemini-4-argon (Smartest Gemini)",
+            "google/gemini-4-carbon (Smartest Gemini)",
             "google/gemma-4-31b-it (Open Model)",
             "google/gemma-4-26b-a4b-it (Open Model - Lightweight)",
             "mistralai/mistral-small-2603 (European Languages)",
-            "qwen/qwen3.8-27b:free (Free - Not for Confidential Work)",
             "deepseek/deepseek-v4-pro (DeepSeek Flagship)",
-            "deepseek/deepseek-v4-flash (DeepSeek Fast)"
+            "deepseek/deepseek-v4.1-flash (DeepSeek Fast)"
         ])
         openrouter_combo.setToolTip(
             "OpenRouter gives you access to 200+ models with a single API key.\n"
             "Select a model from the dropdown or type any model ID from openrouter.ai/models.\n\n"
-            "Pricing varies per model – see openrouter.ai for details.\n"
-            "Providers of free models may keep what you send: not for confidential work."
+            "Pricing varies per model – see openrouter.ai for details."
         )
         _select_saved_model(openrouter_combo,
                             settings.get('openrouter_model', 'anthropic/claude-sonnet-5.5'))
@@ -777,18 +773,18 @@ class SettingsMixin:
             """Extract model ID from combo text like 'gpt-6.1-sol (Recommended)' → 'GPT-6.1 Sol'"""
             model_id = combo_text.split()[0] if combo_text else ""
             friendly = {
-                "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-sol": "GPT-6.1 Sol", "gpt-6-luna": "GPT-6 Luna",
+                "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-6-luna": "GPT-6 Luna",
+                "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-sol": "GPT-6.1 Sol",
                 "gpt-5.5": "GPT-5.5", "gpt-5.4-mini": "GPT-5.4 Mini",
                 "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-opus-5-5": "Claude Opus 5.5", "claude-fable-5-2": "Claude Fable 5.2", "claude-fable-5-1": "Claude Fable 5.1",
                 "claude-sonnet-5": "Claude Sonnet 5", "claude-opus-5": "Claude Opus 5", "claude-fable-5": "Claude Fable 5",
                 "claude-haiku-4-5-20251001": "Claude Haiku 4.5",
-                "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite", "gemini-3.5-flash": "Gemini 3.5 Flash",
+                "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
                 "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite", "gemini-3.8-flash": "Gemini 3.8 Flash",
-                "gemini-2.5-pro": "Gemini 2.5 Pro",
-                "gemini-3.1-pro-preview": "Gemini 3.1 Pro", "gemini-4-argon": "Gemini 4 Argon",
+                "gemini-3.1-pro-preview": "Gemini 3.1 Pro", "gemini-4-carbon": "Gemini 4 Carbon",
                 "gemma-4-26b-a4b-it": "Gemma 4 26B MoE",
-                "mistral-large-latest": "Mistral Large", "mistral-small-latest": "Mistral Small",
-                "deepseek-v4-pro": "DeepSeek V4 Pro", "deepseek-v4-flash": "DeepSeek V4 Flash",
+                "mistral-large": "Mistral Large", "mistral-small-latest": "Mistral Small",
+                "deepseek-v4-pro": "DeepSeek V4 Pro", "deepseek-flash": "DeepSeek Flash",
             }
             return friendly.get(model_id, model_id)
 
@@ -1766,43 +1762,41 @@ class SettingsMixin:
                 ("claude-fable-5-2", "Claude Fable 5.2 (Maximum)"),
             ]),
             ("openai", "OpenAI", "openai", [
-                ("gpt-6-astra", "GPT-6 Astra (Premium)"),
-                ("gpt-6.1-sol", "GPT-6.1 Sol (Recommended)"),
+                ("gpt-6.3-astra", "GPT-6.3 Astra (Premium)"),
+                ("gpt-6.2-sol", "GPT-6.2 Sol (Recommended)"),
                 ("gpt-6-luna", "GPT-6 Luna (Budget)"),
             ]),
             ("gemini", "Gemini (Google AI)", "gemini", [
                 ("gemini-3.8-flash", "Gemini 3.8 Flash (Recommended)"),
                 ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Budget)"),
+                ("gemini-4-carbon", "Gemini 4 Carbon (Top Quality)"),
                 ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (Older Flash-Lite)"),
-                ("gemini-2.5-pro", "Gemini 2.5 Pro (Premium)"),
                 ("gemini-3.1-pro-preview", "Gemini 3.1 Pro (Previous Pro)"),
-                ("gemini-4-argon", "Gemini 4 Argon (Top Quality)"),
                 ("gemma-4-26b-a4b-it", "Gemma 4 26B MoE (Open)"),
             ]),
             ("mistral", "Mistral AI", "mistral", [
-                ("mistral-large-latest", "Mistral Large (Recommended)"),
+                ("mistral-large", "Mistral Large (Recommended)"),
                 ("mistral-small-latest", "Mistral Small (Fast)"),
             ]),
             ("deepseek", "DeepSeek", "deepseek", [
                 ("deepseek-v4-pro", "DeepSeek V4 Pro (Recommended)"),
-                ("deepseek-v4-flash", "DeepSeek V4 Flash (Fast)"),
+                ("deepseek-flash", "DeepSeek Flash (Fast)"),
             ]),
             # The same models as LLMClient.OPENROUTER_MODELS, in the same order.
             ("openrouter", "OpenRouter (200+ models)", "openrouter", [
                 ("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5 (Recommended)"),
                 ("anthropic/claude-opus-5.5", "Claude Opus 5.5 (Premium)"),
                 ("anthropic/claude-fable-5.2", "Claude Fable 5.2 (Maximum)"),
-                ("openai/gpt-6-astra", "GPT-6 Astra (OpenAI's most capable)"),
-                ("openai/gpt-6.1-sol", "GPT-6.1 Sol (OpenAI recommended)"),
+                ("openai/gpt-6.3-astra", "GPT-6.3 Astra (OpenAI's most capable)"),
+                ("openai/gpt-6.2-sol", "GPT-6.2 Sol (OpenAI recommended)"),
                 ("openai/gpt-6-luna", "GPT-6 Luna (OpenAI's cheapest)"),
                 ("google/gemini-3.8-flash", "Gemini 3.8 Flash (Fast Gemini)"),
-                ("google/gemini-4-argon", "Gemini 4 Argon (Smartest Gemini)"),
+                ("google/gemini-4-carbon", "Gemini 4 Carbon (Smartest Gemini)"),
                 ("google/gemma-4-31b-it", "Gemma 4 31B (Open)"),
                 ("google/gemma-4-26b-a4b-it", "Gemma 4 26B MoE (Open)"),
                 ("mistralai/mistral-small-2603", "Mistral Small 4 (European Languages)"),
-                ("qwen/qwen3.8-27b:free", "Qwen 3.8 27B (Free)"),
                 ("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro"),
-                ("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash (Fast)"),
+                ("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash (Fast)"),
             ]),
         ]
 
@@ -4670,7 +4664,7 @@ class SettingsMixin:
             'openai_model': openai_combo.currentText().split()[0],
             'claude_model': claude_combo.currentText().split()[0],
             'gemini_model': gemini_combo.currentText().split()[0],
-            'mistral_model': mistral_combo.currentText().split()[0] if mistral_combo else 'mistral-large-latest',
+            'mistral_model': mistral_combo.currentText().split()[0] if mistral_combo else 'mistral-large',
             'deepseek_model': deepseek_combo.currentText().split()[0] if deepseek_combo else 'deepseek-v4-pro',
             'openrouter_model': openrouter_combo.currentText().split()[0] if openrouter_combo else 'anthropic/claude-sonnet-5.5',
             'ollama_model': ollama_model,

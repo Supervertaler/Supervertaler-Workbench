@@ -77,7 +77,7 @@ def rescue(**attrs):
     return types.SimpleNamespace(_gemini_key="test-key", **attrs)
 
 
-@pytest.mark.parametrize("model, level", [("gemini-4-argon", "low"), ("gemini-3.1-pro-preview", "low")])
+@pytest.mark.parametrize("model, level", [("gemini-4-carbon", "low"), ("gemini-3.1-pro-preview", "low")])
 def test_a_thinking_gemini_model_is_sent_its_level_and_the_page(google, page, model, level):
     text = PDFRescueQt._extract_with_gemini(rescue(), page, model, "Extract the text")
     assert text == "Page text"                                   # the thought part left out
@@ -94,10 +94,18 @@ def test_a_thinking_gemini_model_is_sent_its_level_and_the_page(google, page, mo
 
 
 def test_a_model_without_a_level_still_uses_the_sdk(google, page):
-    text = PDFRescueQt._extract_with_gemini(rescue(), page, "gemini-2.5-pro", "Extract the text")
+    text = PDFRescueQt._extract_with_gemini(rescue(), page, "gemini-3.1-flash-lite", "Extract the text")
     assert text == "SDK page text" and google.rest == []
     [(name, content)] = google.sdk
-    assert name == "gemini-2.5-pro" and content[0] == "Extract the text" and len(content) == 2
+    assert name == "gemini-3.1-flash-lite" and content[0] == "Extract the text" and len(content) == 2
+
+
+@pytest.mark.parametrize("saved, sent", [("gemini-4-argon", "gemini-4-carbon"),
+                                         ("gemini-2.5-pro", "gemini-3.8-flash")])
+def test_a_retired_model_is_sent_as_its_replacement(google, page, saved, sent):
+    PDFRescueQt._extract_with_gemini(rescue(), page, saved, "Extract the text")
+    [call] = google.rest
+    assert call["url"].endswith(f"/models/{sent}:generateContent")
 
 
 def test_an_error_from_google_reaches_the_page_as_an_error(google, page, monkeypatch):

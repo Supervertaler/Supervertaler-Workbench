@@ -403,7 +403,7 @@ class SegmentToolsMixin:
         # Resolve provider/model/keys (same approach as translate_current_segment)
         settings = self.load_llm_settings()
         provider = settings.get('provider', 'openai')
-        model = self._resolve_provider_model(settings, provider, 'gpt-6.1-sol')
+        model = self._resolve_provider_model(settings, provider, 'gpt-6.2-sol')
         if provider == 'ollama':
             api_keys = {'ollama': 'not-needed'}
         else:
@@ -678,7 +678,7 @@ class SegmentToolsMixin:
         # Resolve LLM provider/model/keys
         settings = self.load_llm_settings()
         provider = settings.get('provider', 'openai')
-        model = self._resolve_provider_model(settings, provider, 'gpt-6.1-sol')
+        model = self._resolve_provider_model(settings, provider, 'gpt-6.2-sol')
         if provider == 'ollama':
             api_keys = {'ollama': 'not-needed'}
         else:

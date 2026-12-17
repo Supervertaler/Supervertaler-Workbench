@@ -205,15 +205,15 @@ class PDFRescueQt:
         self.model_combo = QComboBox()
         # Organize models by provider with separators
         self.model_combo.addItem("--- OpenAI ---")
-        self.model_combo.addItems(["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"])
+        self.model_combo.addItems(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
         self.model_combo.addItem("--- Claude (Anthropic) ---")
         self.model_combo.addItems(["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         self.model_combo.addItem("--- Gemini (Google) ---")
-        self.model_combo.addItems(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-                                   "gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-4-argon"])
+        self.model_combo.addItems(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon",
+                                   "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"])
 
         # Set default and style separator items
-        self.model_combo.setCurrentText("gpt-6.1-sol")
+        self.model_combo.setCurrentText("gpt-6.2-sol")
         
         # Make separator items non-selectable by disabling them
         combo_model = self.model_combo.model()
@@ -250,17 +250,16 @@ class PDFRescueQt:
         self.model_descriptions_text.setFont(QFont("Segoe UI", 9))
         self.model_descriptions_text.setReadOnly(True)
         # Size naturally to content - no fixed max height to eliminate wasted space below
-        model_descriptions = """• gpt-6-astra: OpenAI's most capable model; for the hardest pages when cost is secondary
-• gpt-6.1-sol (Recommended): close to Astra's quality at a fifth of its price; excellent for most documents including complex tables
+        model_descriptions = """• gpt-6.3-astra: OpenAI's most capable model; for the hardest pages when cost is secondary
+• gpt-6.2-sol (Recommended): OpenAI's balance of quality and cost; excellent for most documents including complex tables
 • gpt-6-luna: OpenAI's cheapest; good for simple, high-volume pages
 • claude-sonnet-5-5: Newest Sonnet; strong reasoning, reliable on structured layouts and tables
 • claude-opus-5-5: Anthropic's newest Opus; best for dense, complex or technical documents
 • claude-fable-5-2: Anthropic's most capable model; for the hardest pages when cost is secondary
 • gemini-3.8-flash (Recommended Gemini): Google's newest Flash; strong quality at a low price
 • gemini-3.5-flash-lite: Newer Flash-Lite; cheap, for high-volume pages
-• gemini-3.1-flash-lite: older Flash-Lite; fast and economical, for high-volume, straightforward pages
-• gemini-2.5-pro: Premium Google option; strong on complex layouts and dense documents
-• gemini-4-argon: Google's most capable model; for the hardest pages when cost is secondary"""
+• gemini-4-carbon: Google's strongest reasoning model; for the hardest pages when cost is secondary
+• gemini-3.1-flash-lite: older Flash-Lite; fast and economical, for high-volume, straightforward pages"""
         self.model_descriptions_text.setPlainText(model_descriptions)
         options_layout.addWidget(self.model_descriptions_text)
         

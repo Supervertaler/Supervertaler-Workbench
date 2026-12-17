@@ -54,7 +54,8 @@ def translate(model, provider="openrouter"):
 
 @pytest.mark.parametrize("model, effort", [
     ("google/gemini-3.8-flash", "low"),
-    ("google/gemini-4-argon", "low"),
+    ("google/gemini-4-carbon", "low"),
+    ("google/gemini-4-argon", "low"),     # moved to Carbon, which takes the same
     ("google/gemini-3.1-pro-preview", "low"),
     ("google/gemini-3.5-flash", "minimal"),
 ])
@@ -66,10 +67,10 @@ def test_gemini_via_openrouter_is_sent_its_low_level(openrouter, model, effort):
 
 @pytest.mark.parametrize("model", [
     "google/gemma-4-31b-it",            # Gemma: no thinking levels
-    "google/gemini-2.5-pro",            # 2.5 takes a budget, not a level
+    "google/gemini-2.0-flash",          # older than 3: no thinking level
     "anthropic/claude-sonnet-5.5",
-    "openai/gpt-6.1-sol",
-    "deepseek/deepseek-v4-flash",
+    "openai/gpt-6.2-sol",
+    "deepseek/deepseek-v4.1-flash",
 ])
 def test_other_models_are_sent_no_reasoning_setting(openrouter, model):
     translate(model)
