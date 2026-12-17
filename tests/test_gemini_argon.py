@@ -97,7 +97,7 @@ def test_every_gemini_list_offers_carbon_not_argon(where, path, pattern):
     blocks = re.findall(pattern, read(path), re.S)
     assert len(blocks) == 1, f"{where}: the list was not found"
     assert re.search(rf"[\"']{CARBON}[\"' ]", blocks[0]), f"{where} lacks {CARBON}"
-    for retired in (ARGON, "gemini-2.5-pro", "gemini-3.5-flash"):
+    for retired in (ARGON, "gemini-2.5-pro", "gemini-3.5-flash"):   # 3.5 Flash: superseded, not offered
         assert not re.search(rf"[\"']{retired}[\"' ]", blocks[0]), f"{where} still offers {retired}"
 
 

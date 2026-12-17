@@ -42,7 +42,6 @@ FREE_QWEN = "qwen/qwen3.8-27b:free"
     ("gemini", "gemini-2.5-pro", "gemini-3.8-flash"),
     ("gemini", "gemini-2.5-flash", "gemini-3.5-flash-lite"),
     ("gemini", "gemini-4-argon", "gemini-4-carbon"),
-    ("gemini", "gemini-3.5-flash", "gemini-3.6-flash"),
     ("gemini", "gemini-3.7-flash", "gemini-3.8-flash"),
     ("gemini", "gemini-3-flash-preview", "gemini-3.6-flash"),
     ("openrouter", "google/gemini-2.5-pro", "google/gemini-3.8-flash"),
@@ -68,8 +67,8 @@ def test_a_retired_model_moves_to_its_replacement(provider, saved, now):
 
 
 def test_the_table_is_the_plugins_table():
-    # 22 entries in core 5ac72d1; a new one there belongs here too.
-    assert len(RETIRED_MODELS) == 22
+    # 21 entries in core 5a1d7ed; a new one there belongs here too.
+    assert len(RETIRED_MODELS) == 21
 
 
 @pytest.mark.parametrize("now", sorted(set(RETIRED_MODELS.values())))
@@ -84,7 +83,7 @@ def test_every_replacement_answers_and_is_costed(now):
 @pytest.mark.parametrize("model", [
     "gpt-6.1-sol", "gpt-6-astra", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
     "claude-haiku-4-5-20251001", "mistral-small-latest", "deepseek-v4-pro",
-    "deepseek/deepseek-v4.1-flash-1017", "google/gemini-3.5-flash",
+    "deepseek/deepseek-v4.1-flash-1017", "google/gemini-3.5-flash", "gemini-3.5-flash",
 ])
 def test_a_superseded_model_that_still_answers_is_kept(model):
     provider = "openrouter" if "/" in model else "openai"

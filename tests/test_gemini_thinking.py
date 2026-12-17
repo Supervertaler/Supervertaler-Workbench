@@ -114,13 +114,20 @@ def test_a_retired_model_is_sent_as_its_replacement_with_its_level(google, saved
     assert call["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": level}
 
 
-def test_3_5_flash_is_moved_to_3_6_flash_which_has_no_level_yet(google):
-    # Google routes 3.5 Flash to 3.6 Flash. Which levels 3.6 Flash accepts has
-    # not been checked (core sends it none either), so it is not guessed at:
-    # it thinks at Google's default. Pin it here and in core once checked.
-    assert gemini_thinking_level("gemini-3.5-flash") == "minimal"
+def test_3_5_flash_is_not_moved_and_keeps_minimal(google):
+    # Google routes 3.5 Flash to 3.6 Flash, but 3.6 has no level checked, so
+    # moving the setting would think at Google's default and bill for it
+    # (Michael, 17 Dec; core 5a1d7ed). Sent as 3.5, it keeps "minimal".
     client("gemini-3.5-flash").translate_with_usage("text", custom_prompt="Translate: text")
-    assert google.rest == [] and google.sdk == ["gemini-3.6-flash"]
+    [call] = google.rest
+    assert call["url"].endswith("/models/gemini-3.5-flash:generateContent")
+    assert call["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+
+
+def test_3_5_flash_is_costed_as_3_6_flash_which_google_bills():
+    from modules.llm_pricing import estimate_cost
+    assert estimate_cost("gemini", "gemini-3.5-flash", 1_000_000, 1_000_000) == \
+        estimate_cost("gemini", "gemini-3.6-flash", 1_000_000, 1_000_000)
 
 
 def test_translate_takes_the_same_route(google):

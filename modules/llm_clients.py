@@ -410,12 +410,14 @@ def openrouter_reasoning_effort(model: str) -> Optional[str]:
 # matched without regard to case or surrounding spaces.
 RETIRED_MODELS = {
     # Google (aistudio.google.com/docs/deprecations, checked 2026-12-12/17):
-    # 2.5 shut down on 1 Dec, Argon routes to Carbon from 15 Dec, and 3.5 Flash,
-    # 3.7 Flash and 3 Flash Preview already route to the model named.
+    # 2.5 shut down on 1 Dec, Argon routes to Carbon from 15 Dec, and 3.7 Flash
+    # and 3 Flash Preview already route to the model named. Not 3.5 Flash,
+    # which Google routes to 3.6 Flash too (Michael, 17 Dec): it is sent
+    # thinking level "minimal", 3.6 has none checked, so moving it would think
+    # at Google's default and bill for it. 3 Flash Preview has no level either way.
     "gemini-2.5-pro": "gemini-3.8-flash",
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "gemini-4-argon": "gemini-4-carbon",
-    "gemini-3.5-flash": "gemini-3.6-flash",
     "gemini-3.7-flash": "gemini-3.8-flash",
     "gemini-3-flash-preview": "gemini-3.6-flash",
     "google/gemini-2.5-pro": "google/gemini-3.8-flash",
@@ -720,8 +722,8 @@ class LLMClient:
             "gemini-3.6-flash",
             "gemini-3.1-flash-lite",
             "gemini-3.1-pro-preview",
-            # Retired (RETIRED_MODELS moves them on), kept for a saved id
-            # checked before the client is made.
+            # Retired or superseded, kept for a saved id checked before the
+            # client is made.
             "gemini-3.5-flash",
             "gemini-2.5-pro",
             "gemini-4-argon"
