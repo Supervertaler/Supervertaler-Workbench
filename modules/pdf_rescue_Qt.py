@@ -207,7 +207,7 @@ class PDFRescueQt:
         self.model_combo.addItem("--- OpenAI ---")
         self.model_combo.addItems(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
         self.model_combo.addItem("--- Claude (Anthropic) ---")
-        self.model_combo.addItems(["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
+        self.model_combo.addItems(["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"])
         self.model_combo.addItem("--- Gemini (Google) ---")
         self.model_combo.addItems(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon",
                                    "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"])
@@ -253,8 +253,8 @@ class PDFRescueQt:
         model_descriptions = """• gpt-6.3-astra: OpenAI's most capable model; for the hardest pages when cost is secondary
 • gpt-6.2-sol (Recommended): OpenAI's balance of quality and cost; excellent for most documents including complex tables
 • gpt-6-luna: OpenAI's cheapest; good for simple, high-volume pages
-• claude-sonnet-5-5: Newest Sonnet; strong reasoning, reliable on structured layouts and tables
-• claude-opus-5-5: Anthropic's newest Opus; best for dense, complex or technical documents
+• claude-sonnet-5-6: Newest Sonnet; strong reasoning, reliable on structured layouts and tables
+• claude-opus-5-6: Anthropic's newest Opus; best for dense, complex or technical documents
 • claude-fable-5-2: Anthropic's most capable model; for the hardest pages when cost is secondary
 • gemini-3.8-flash (Recommended Gemini): Google's newest Flash; strong quality at a low price
 • gemini-3.5-flash-lite: Newer Flash-Lite; cheap, for high-volume pages

@@ -68,7 +68,7 @@ def test_gemini_via_openrouter_is_sent_its_low_level(openrouter, model, effort):
 @pytest.mark.parametrize("model", [
     "google/gemma-4-31b-it",            # Gemma: no thinking levels
     "google/gemini-2.0-flash",          # older than 3: no thinking level
-    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-sonnet-5.6",
     "openai/gpt-6.2-sol",
     "deepseek/deepseek-v4.1-flash",
 ])

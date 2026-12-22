@@ -65,9 +65,11 @@ def _load_pricing() -> Dict[str, Tuple[float, float]]:
         "claude-fable-5-2": (8.0, 40.0),
         "claude-fable-5-1": (10.0, 50.0),
         "claude-fable-5": (10.0, 50.0),
+        "claude-opus-5-6": (4.0, 20.0),
         "claude-opus-5-5": (4.0, 20.0),
         "claude-opus-5": (5.0, 25.0),
         "claude-opus-4-8": (5.0, 25.0),
+        "claude-sonnet-5-6": (2.0, 10.0),
         "claude-sonnet-5-5": (2.0, 10.0),
         "claude-sonnet-5": (2.0, 10.0),
         "claude-sonnet-4-6": (3.0, 15.0),
@@ -106,11 +108,12 @@ def _cache_multipliers(model: str) -> Tuple[float, float]:
     lc = model.lower()
 
     # Anthropic native + OpenRouter→Anthropic: 90% off reads, 25% write surcharge -
-    # except that reads are 0.05x on Claude Opus 5.5 and 0.025x on Claude Fable 5.1
-    # and 5.2 and Mythos 5.1 and 5.2 (Anthropic's pricing page, checked 2026-09-28;
-    # 5.2's $0.20 against $8 checked 2026-11-10).
+    # except that reads are 0.05x on Claude Opus and Sonnet 5.5 and 5.6 and 0.025x on
+    # Claude Fable 5.1 and 5.2 and Mythos 5.1 and 5.2 (Anthropic's pricing page,
+    # checked 2026-12-21).
     if "claude" in lc or lc.startswith("anthropic/"):
-        if "opus-5-5" in lc or "opus-5.5" in lc:
+        if any(m in lc for m in ("opus-5-5", "opus-5.5", "opus-5-6", "opus-5.6",
+                                 "sonnet-5-5", "sonnet-5.5", "sonnet-5-6", "sonnet-5.6")):
             return (0.05, 1.25)
         if ("fable-5-1" in lc or "fable-5.1" in lc
                 or "fable-5-2" in lc or "fable-5.2" in lc

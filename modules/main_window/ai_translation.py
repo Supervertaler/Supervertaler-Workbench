@@ -1584,7 +1584,7 @@ class AITranslationMixin:
         defaults = {
             'provider': 'openai',
             'openai_model': 'gpt-6.2-sol',
-            'claude_model': 'claude-sonnet-5-5',
+            'claude_model': 'claude-sonnet-5-6',
             'gemini_model': 'gemini-3.8-flash',
             'ollama_model': 'translategemma:12b',
             'custom_openai_model': '',
@@ -4319,7 +4319,7 @@ class AITranslationMixin:
                     try:
                         from modules.llm_clients import LLMClient
                         
-                        claude_model = settings.get('claude_model', 'claude-sonnet-5-5')
+                        claude_model = settings.get('claude_model', 'claude-sonnet-5-6')
                         client = LLMClient(
                             api_key=api_keys['claude'],
                             provider='claude',

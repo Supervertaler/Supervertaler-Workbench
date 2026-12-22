@@ -7,7 +7,7 @@ Can be used standalone or imported by other applications.
 
 Supported Providers:
 - OpenAI (GPT-6 Astra, GPT-6.1 Sol, GPT-6 Luna)
-- Anthropic (Claude Sonnet 5.5, Opus 5.5, Fable 5.2)
+- Anthropic (Claude Sonnet 5.6, Opus 5.6, Fable 5.2)
 - Google (Gemini 3.1 Flash-Lite, 2.5 Pro, 3.1 Pro Preview, 4 Argon, Gemma 4 26B MoE)
 - Mistral AI (Mistral Large, Mistral Small)
 - DeepSeek (V4 Pro, V4 Flash)
@@ -433,12 +433,12 @@ RETIRED_MODELS = {
     "gpt-4.1-mini": "gpt-6-luna",
     "gpt-4o": "gpt-6-luna",
     "gpt-4o-mini": "gpt-6-luna",
-    # Anthropic (platform.claude.com model-deprecations, checked 2026-12-17):
+    # Anthropic (platform.claude.com model-deprecations, checked 2026-12-21):
     # Sonnet 4.5 retired 30 Nov, Opus 4.5 retires 22 Jan 2027.
-    "claude-sonnet-4-5": "claude-sonnet-5-5",
-    "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
-    "claude-opus-4-5": "claude-opus-5-5",
-    "claude-opus-4-5-20251101": "claude-opus-5-5",
+    "claude-sonnet-4-5": "claude-sonnet-5-6",
+    "claude-sonnet-4-5-20250929": "claude-sonnet-5-6",
+    "claude-opus-4-5": "claude-opus-5-6",
+    "claude-opus-4-5-20251101": "claude-opus-5-6",
     # DeepSeek: "deepseek-v4-flash" is a legacy name for a retired model.
     "deepseek-v4-flash": "deepseek-flash",
     # Mistral's Large 4 page names "mistral-large", not "-latest".
@@ -491,13 +491,13 @@ class LLMClient:
     # Default models for each provider
     DEFAULT_MODELS = {
         "openai": "gpt-6.2-sol",  # GPT-6.2 Sol - the middle of OPENAI_MODELS, not its first
-        "claude": "claude-sonnet-5-5",  # Claude Sonnet 5.5 (older IDs still selectable)
+        "claude": "claude-sonnet-5-6",  # Claude Sonnet 5.6 (older IDs still selectable)
         "gemini": "gemini-3.8-flash",  # Gemini 3.8 Flash, as in the Trados and memoQ plugins (26 Nov 2026)
         "mistral": "mistral-large",  # Mistral Large 4 (flagship)
         "deepseek": "deepseek-v4-pro",  # DeepSeek V4 Pro (flagship)
         "ollama": "translategemma:12b",  # Local LLM via Ollama - purpose-built translation model
         "custom_openai": "custom-model",  # Custom OpenAI-compatible endpoint
-        "openrouter": "anthropic/claude-sonnet-5.5"  # OpenRouter gateway (200+ models): the first of OPENROUTER_MODELS
+        "openrouter": "anthropic/claude-sonnet-5.6"  # OpenRouter gateway (200+ models): the first of OPENROUTER_MODELS
     }
 
     # Available Mistral models with descriptions
@@ -545,14 +545,14 @@ class LLMClient:
     # Gemini 4 Carbon and the unpinned DeepSeek V4.1 Flash came in.
     # OpenRouter is an API gateway – users can also type any model ID from openrouter.ai/models
     OPENROUTER_MODELS = {
-        "anthropic/claude-sonnet-5.5": {
-            "name": "Claude Sonnet 5.5",
+        "anthropic/claude-sonnet-5.6": {
+            "name": "Claude Sonnet 5.6",
             "description": "Newest Sonnet – near-Opus quality at Sonnet cost, 1M context",
             "strengths": ["General translation", "Multilingual", "Fast"],
             "use_case": "Recommended for most translation tasks"
         },
-        "anthropic/claude-opus-5.5": {
-            "name": "Claude Opus 5.5",
+        "anthropic/claude-opus-5.6": {
+            "name": "Claude Opus 5.6",
             "description": "Anthropic's newest Opus – 1M context, top choice for hard legal/technical work",
             "strengths": ["Legal translation", "Technical documents", "Complex reasoning", "1M context"],
             "use_case": "Specialised legal/technical translation, long-context jobs"
@@ -706,9 +706,11 @@ class LLMClient:
             "gpt-5.4-mini"
         ],
         "claude": [
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+            "claude-fable-5-2",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-fable-5-2",
             "claude-sonnet-5",
             "claude-haiku-4-5-20251001",
             "claude-opus-5",
@@ -764,21 +766,21 @@ class LLMClient:
 
     # Available Claude models with descriptions - the chat's model menu. The newest
     # Sonnet, Opus and Fable (Michael, 2026-09-28), as in the Trados and memoQ
-    # plugins; prices checked on Anthropic's pricing page the same day. A saved
+    # plugins; prices checked on Anthropic's pricing page on 2026-12-21. A saved
     # older model still runs and is still costed (pricing.json keeps it).
     CLAUDE_MODELS = {
-        "claude-sonnet-5-5": {
-            "name": "Claude Sonnet 5.5",
+        "claude-sonnet-5-6": {
+            "name": "Claude Sonnet 5.6",
             "description": "Newest Sonnet - near-Opus quality at Sonnet cost ($2/$10), 1M context",
-            "released": "2026-09-28",
+            "released": "2026-12-21",
             "strengths": ["General translation", "Reasoning", "Tool use", "Knowledge work", "Cost-effective"],
             "pricing": {"input": 2, "output": 10},  # USD per million tokens
             "use_case": "Recommended for most translation tasks"
         },
-        "claude-opus-5-5": {
-            "name": "Claude Opus 5.5",
+        "claude-opus-5-6": {
+            "name": "Claude Opus 5.6",
             "description": "Anthropic's newest Opus - highest quality at $4/$20, 1M context",
-            "released": "2026-09-22",
+            "released": "2026-12-21",
             "strengths": ["Legal translation", "Technical documents", "Complex reasoning", "Highest accuracy", "1M context"],
             "pricing": {"input": 4, "output": 20},  # USD per million tokens
             "use_case": "Top choice for hard legal/technical translation and long-context jobs"
@@ -816,7 +818,7 @@ class LLMClient:
                 print(f"{info['name']}: {info['description']}")
 
             # Get specific model
-            info = LLMClient.get_claude_model_info("claude-sonnet-5-5")
+            info = LLMClient.get_claude_model_info("claude-sonnet-5-6")
             print(info['use_case'])
         """
         if model_id:

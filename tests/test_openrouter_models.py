@@ -33,7 +33,7 @@ from modules.llm_pricing import estimate_cost
 
 # The plugins' OpenRouter list as of core 5ac72d1 (Supervertaler for Trados 215).
 PLUGINS = [
-    "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2",
+    "anthropic/claude-sonnet-5.6", "anthropic/claude-opus-5.6", "anthropic/claude-fable-5.2",
     "openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna",
     "google/gemini-3.8-flash", "google/gemini-4-carbon",
     "google/gemma-4-31b-it", "google/gemma-4-26b-a4b-it",
@@ -107,8 +107,8 @@ def S(app):
 def openrouter_combo():
     combo = QComboBox()
     combo.setEditable(True)     # as in Settings
-    combo.addItems(["anthropic/claude-sonnet-5.5 (Recommended)",
-                    "anthropic/claude-opus-5.5 (Premium)",
+    combo.addItems(["anthropic/claude-sonnet-5.6 (Recommended)",
+                    "anthropic/claude-opus-5.6 (Premium)",
                     "openai/gpt-6.1-sol (OpenAI recommended)"])
     return combo
 
@@ -118,7 +118,7 @@ def what_saving_writes(combo):
 
 
 @pytest.mark.parametrize("saved", [
-    "anthropic/claude-sonnet-5",    # the old default: a prefix of Sonnet 5.5's ID
+    "anthropic/claude-sonnet-5",    # the old default: a prefix of Sonnet 5.6's ID
     "anthropic/claude-opus-5",
     WITHDRAWN,
     FREE_QWEN,                      # shown as it is; translating with it says why not

@@ -441,21 +441,21 @@ class SettingsMixin:
         # The newest Sonnet, Opus and Fable (Michael, 2026-09-28), as in the Trados
         # and memoQ plugins.
         claude_combo.addItems([
-            "claude-sonnet-5-5 (Recommended)",
-            "claude-opus-5-5 (Premium - Highest Quality)",
+            "claude-sonnet-5-6 (Recommended)",
+            "claude-opus-5-6 (Premium - Highest Quality)",
             "claude-fable-5-2 (Maximum - Deepest Reasoning, 2x Opus Price)"
         ])
         claude_combo.setToolTip(
-            "Claude Sonnet 5.5: Recommended - near-Opus quality at Sonnet cost ($2/$10, 1M context).\n"
-            "Claude Opus 5.5: Anthropic's newest Opus - highest quality for hard\n"
+            "Claude Sonnet 5.6: Recommended - near-Opus quality at Sonnet cost ($2/$10, 1M context).\n"
+            "Claude Opus 5.6: Anthropic's newest Opus - highest quality for hard\n"
             "  legal/technical work ($4/$20, 1M context).\n"
             "Claude Fable 5.2: Anthropic's most capable model overall - always-on reasoning,\n"
             "  double Opus pricing ($8/$40); for the hardest work when cost is secondary."
         )
-        current_claude_model = settings.get('claude_model', 'claude-sonnet-5-5')
+        current_claude_model = settings.get('claude_model', 'claude-sonnet-5-6')
         # Exact match on the model ID. A substring test found "claude-sonnet-5"
-        # inside "claude-sonnet-5-5"; and a saved model that is no longer listed
-        # (Sonnet 5, Haiku 4.5, Opus 5...) fell back to the first entry, which
+        # inside "claude-sonnet-5-6"; and a saved model that is no longer listed
+        # (Sonnet 5.5, Haiku 4.5, Opus 5.5...) fell back to the first entry, which
         # saving Settings then wrote over the user's choice. It is shown instead.
         for i in range(claude_combo.count()):
             if claude_combo.itemText(i).split()[0] == current_claude_model:
@@ -549,8 +549,8 @@ class SettingsMixin:
         # The same models as LLMClient.OPENROUTER_MODELS and the Trados and
         # memoQ plugins' OpenRouter list, in the same order.
         openrouter_combo.addItems([
-            "anthropic/claude-sonnet-5.5 (Recommended)",
-            "anthropic/claude-opus-5.5 (Premium)",
+            "anthropic/claude-sonnet-5.6 (Recommended)",
+            "anthropic/claude-opus-5.6 (Premium)",
             "anthropic/claude-fable-5.2 (Maximum - 2x Opus Price)",
             "openai/gpt-6.3-astra (OpenAI's most capable)",
             "openai/gpt-6.2-sol (OpenAI recommended)",
@@ -569,7 +569,7 @@ class SettingsMixin:
             "Pricing varies per model – see openrouter.ai for details."
         )
         _select_saved_model(openrouter_combo,
-                            settings.get('openrouter_model', 'anthropic/claude-sonnet-5.5'))
+                            settings.get('openrouter_model', 'anthropic/claude-sonnet-5.6'))
         openrouter_combo.setEnabled(openrouter_radio.isChecked())
         model_layout.addWidget(openrouter_combo)
 
@@ -776,6 +776,7 @@ class SettingsMixin:
                 "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-6-luna": "GPT-6 Luna",
                 "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-sol": "GPT-6.1 Sol",
                 "gpt-5.5": "GPT-5.5", "gpt-5.4-mini": "GPT-5.4 Mini",
+                "claude-sonnet-5-6": "Claude Sonnet 5.6", "claude-opus-5-6": "Claude Opus 5.6",
                 "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-opus-5-5": "Claude Opus 5.5", "claude-fable-5-2": "Claude Fable 5.2", "claude-fable-5-1": "Claude Fable 5.1",
                 "claude-sonnet-5": "Claude Sonnet 5", "claude-opus-5": "Claude Opus 5", "claude-fable-5": "Claude Fable 5",
                 "claude-haiku-4-5-20251001": "Claude Haiku 4.5",
@@ -1757,8 +1758,8 @@ class SettingsMixin:
 
         llm_providers = [
             ("claude", "Claude", "claude", [
-                ("claude-sonnet-5-5", "Claude Sonnet 5.5 (Recommended)"),
-                ("claude-opus-5-5", "Claude Opus 5.5 (Premium)"),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6 (Recommended)"),
+                ("claude-opus-5-6", "Claude Opus 5.6 (Premium)"),
                 ("claude-fable-5-2", "Claude Fable 5.2 (Maximum)"),
             ]),
             ("openai", "OpenAI", "openai", [
@@ -1784,8 +1785,8 @@ class SettingsMixin:
             ]),
             # The same models as LLMClient.OPENROUTER_MODELS, in the same order.
             ("openrouter", "OpenRouter (200+ models)", "openrouter", [
-                ("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5 (Recommended)"),
-                ("anthropic/claude-opus-5.5", "Claude Opus 5.5 (Premium)"),
+                ("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6 (Recommended)"),
+                ("anthropic/claude-opus-5.6", "Claude Opus 5.6 (Premium)"),
                 ("anthropic/claude-fable-5.2", "Claude Fable 5.2 (Maximum)"),
                 ("openai/gpt-6.3-astra", "GPT-6.3 Astra (OpenAI's most capable)"),
                 ("openai/gpt-6.2-sol", "GPT-6.2 Sol (OpenAI recommended)"),
@@ -4666,7 +4667,7 @@ class SettingsMixin:
             'gemini_model': gemini_combo.currentText().split()[0],
             'mistral_model': mistral_combo.currentText().split()[0] if mistral_combo else 'mistral-large',
             'deepseek_model': deepseek_combo.currentText().split()[0] if deepseek_combo else 'deepseek-v4-pro',
-            'openrouter_model': openrouter_combo.currentText().split()[0] if openrouter_combo else 'anthropic/claude-sonnet-5.5',
+            'openrouter_model': openrouter_combo.currentText().split()[0] if openrouter_combo else 'anthropic/claude-sonnet-5.6',
             'ollama_model': ollama_model,
             'custom_openai_model': active_model,
             'custom_openai_endpoint': active_endpoint,

@@ -3,9 +3,9 @@
 The same figures are pinned in Supervertaler for Trados's core tests
 (ClaudePricingTests), because both products read the one canonical
 pricing.json and are meant to compute identical costs. Prices as Anthropic's
-pricing page gives them, checked 2026-09-28: Claude Sonnet 5.5 is $2 / $10 per
+pricing page gives them, checked 2026-12-21: Claude Sonnet 5.6 is $2 / $10 per
 million tokens, and cache reads are 0.1x the input rate except on Claude Opus
-5.5 (0.05x) and Claude Fable 5.1 and 5.2 (0.025x). Claude Fable 5.2 is $8 / $40,
+and Sonnet 5.5 and 5.6 (0.05x) and Claude Fable 5.1 and 5.2 (0.025x). Claude Fable 5.2 is $8 / $40,
 checked 2026-11-10.
 """
 
@@ -27,7 +27,13 @@ M = 1_000_000
     ("claude-sonnet-5-5", M, 0, 0, 0, 2.00),        # input $2/MTok
     ("claude-sonnet-5-5", 0, 0, 0, M, 10.00),       # output $10/MTok
     ("claude-sonnet-5-5", 0, 0, M, 0, 2.50),        # 5-minute cache write, 1.25x
-    ("claude-sonnet-5-5", 0, M, 0, 0, 0.20),        # cache read, 0.1x
+    ("claude-sonnet-5-5", 0, M, 0, 0, 0.10),        # cache read, 0.05x
+    ("claude-sonnet-5-6", M, 0, 0, M, 12.00),       # $2 / $10
+    ("claude-sonnet-5-6", 0, M, 0, 0, 0.10),        # cache read, 0.05x
+    ("claude-sonnet-5-6", 0, 0, M, 0, 2.50),        # cache write, 1.25x
+    ("claude-opus-5-6", M, 0, 0, M, 24.00),         # $4 / $20
+    ("claude-opus-5-6", 0, M, 0, 0, 0.20),          # cache read, 0.05x
+    ("claude-opus-5-6", 0, 0, M, 0, 5.00),          # cache write, 1.25x
     ("claude-sonnet-5", M, 0, 0, M, 12.00),         # $2 / $10, no longer $3 / $15
     ("claude-opus-5", 0, M, 0, 0, 0.50),            # cache read, 0.1x
     ("claude-opus-5-5", 0, M, 0, 0, 0.20),          # cache read, 0.05x
