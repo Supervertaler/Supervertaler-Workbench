@@ -48,6 +48,7 @@ python Supervertaler.py
 - **CAT Tool Integration** - memoQ XLIFF, Trados SDLPPX/SDLRPX, CafeTran, Phrase, Déjà Vu X3
 - **Voice Commands** - Hands-free control with offline voice commands (Vosk); use any dictation tool for running text
 - **Document Support** - DOCX, bilingual DOCX/RTF, PDF, Markdown, plain text + built-in [Okapi Framework](https://okapiframework.org/) sidecar for industry-standard file extraction and round-trip export with full formatting preservation
+- **MCP Server** - Built-in cross-platform MCP server (`supervertaler-mcp` / `modules/mcp_server.py`) so AI assistants (Hermes Agent, Claude Desktop, ChatGPT Desktop, Cursor, ...) can read the open project, its segments, comments, termbases and TMs, run QA checks and move the cursor — read-only, no .NET runtime needed
 
 ---
 
@@ -58,6 +59,7 @@ python Supervertaler.py
 | [Online Manual](https://docs.supervertaler.com/workbench/) | Quick start, guides, and troubleshooting |
 | [Changelog](CHANGELOG.md) | Complete version history |
 | [Keyboard Shortcuts](docs/guides/KEYBOARD_SHORTCUTS.md) | Shortcut reference |
+| [MCP Server](docs/guides/MCP_SERVER.md) | Connect AI assistants (Hermes Agent, Claude Desktop, ...) to the project open in Workbench |
 | [FAQ](FAQ.md) | Common questions |
 | [Similar Apps](docs/SIMILAR_APPS.md) | CotranslatorAI, TransAIde, TWAS Suite, and other translation tools |
 | [Website](https://supervertaler.com) | Project homepage |

@@ -68,6 +68,7 @@ setup(
     entry_points={
         "console_scripts": [
             "supervertaler=Supervertaler:main",
+            "supervertaler-mcp=modules.mcp_server:main",
         ],
     },
     include_package_data=True,
