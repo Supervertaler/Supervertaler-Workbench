@@ -2,10 +2,12 @@
 
 All notable changes to Supervertaler Workbench are documented in this file.
 
-**Current Version:** v1.10.383 (November 26, 2026)
+**Current Version:** v1.10.384 (December 23, 2026)
 
 
-## Unreleased
+## v1.10.384 - December 23, 2026
+
+Adding a term and moving between segments are much faster, terms added in Trados appear in Workbench by themselves, and the AI model lists are up to date, with Claude Opus 5.6 and Sonnet 5.6.
 
 ### Improvements
 
