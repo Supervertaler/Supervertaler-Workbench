@@ -53,7 +53,7 @@ def _ensure_readme_first(dist_dir: Path, version: str, flavor: str | None = None
         "---------\n"
         "- Do NOT run the EXE from inside the ZIP file.\n"
         "- Do NOT move Supervertaler.exe away from the _internal folder.\n"
-        "  The _internal folder contains python312.dll and other runtime files.\n"
+        "  The _internal folder contains Python and other files the program needs.\n"
     )
 
     # Only overwrite if missing or content changed.
