@@ -97,6 +97,91 @@ def _own_settings_paths() -> List[str]:
     return list(dict.fromkeys(paths))
 
 
+# ─── Custom OpenAI-compatible endpoint: max_tokens ──────────────────────────
+# The field lives on the active "Custom (OpenAI-compatible)" profile in
+# Settings → AI Settings. LLMClient reads it here so every caller (main
+# translation, batch, QuickTrans, chat, custom MT, proofreading) uses the same
+# value instead of the 16384 default that local servers reject.
+DEFAULT_CUSTOM_OPENAI_MAX_TOKENS = 8192
+CUSTOM_OPENAI_MAX_TOKENS_ENV = "SUPERVERTALER_CUSTOM_MAX_TOKENS"
+# settings path -> ((mtime_ns, size), max_tokens or None)
+_custom_max_tokens_cache: Dict[str, Tuple[Tuple[int, int], Optional[int]]] = {}
+
+
+def _custom_max_tokens_from_settings() -> Optional[int]:
+    """Return max_tokens of the active custom OpenAI profile, or None."""
+    import json
+    for path in _own_settings_paths():
+        try:
+            if not os.path.isfile(path):
+                continue
+            st = os.stat(path)
+        except OSError:
+            continue
+        stamp = (st.st_mtime_ns, st.st_size)
+        cached = _custom_max_tokens_cache.get(path)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        value = None
+        try:
+            with open(path, 'r', encoding='utf-8-sig') as f:
+                data = json.load(f)
+        except Exception:
+            return None
+        llm = None
+        if isinstance(data, dict):
+            ui = data.get("ui")
+            if isinstance(ui, dict):
+                llm = ui.get("llm_settings")
+        if isinstance(llm, dict):
+            profiles = llm.get("custom_openai_profiles") or []
+            active = llm.get("custom_openai_active_profile", "")
+            profile = None
+            if isinstance(profiles, list) and profiles:
+                profile = next(
+                    (p for p in profiles
+                     if isinstance(p, dict) and p.get("name") == active),
+                    None,
+                )
+                if profile is None and isinstance(profiles[0], dict):
+                    profile = profiles[0]
+            raw = profile.get("max_tokens") if profile else None
+            if raw is None:
+                # Older/legacy flat field, migrated to a profile on load.
+                raw = llm.get("custom_openai_max_tokens")
+            try:
+                if raw is not None and int(raw) > 0:
+                    value = int(raw)
+            except (TypeError, ValueError):
+                value = None
+        _custom_max_tokens_cache[path] = (stamp, value)
+        return value
+    return None
+
+
+def resolve_custom_max_tokens(explicit: Optional[int] = None) -> int:
+    """Effective max_tokens for a custom OpenAI-compatible endpoint.
+
+    Order: the active profile's ``max_tokens`` (default 8192), overridden by
+    ``SUPERVERTALER_CUSTOM_MAX_TOKENS`` when set, and capped by an explicit
+    ``max_tokens`` argument if one was passed to LLMClient/translate().
+    """
+    limit = _custom_max_tokens_from_settings()
+    if limit is None or limit <= 0:
+        limit = DEFAULT_CUSTOM_OPENAI_MAX_TOKENS
+    env_limit = os.environ.get(CUSTOM_OPENAI_MAX_TOKENS_ENV, "").strip()
+    if env_limit.isdigit() and int(env_limit) > 0:
+        limit = int(env_limit)
+    if explicit is not None:
+        try:
+            explicit_int = int(explicit)
+        except (TypeError, ValueError):
+            explicit_int = 0
+        if explicit_int > 0:
+            limit = min(explicit_int, limit)
+    return limit
+
+
 def _read_key_section(path: str) -> Dict[str, str]:
     """A settings.json's "api_keys" section - or a flat file of keys - as name → value."""
     import json
@@ -799,7 +884,7 @@ class LLMClient:
     # output budget (their thinking is drawn from it). GPT-6 reasons on every
     # request; 6.1 Sol and Astra cannot turn it off at all.
     REASONING_MODELS = ["gpt-5", "gpt-6", "o1", "o3"]
-    CUSTOM_OPENAI_MAX_TOKENS = 8192
+    CUSTOM_OPENAI_MAX_TOKENS = DEFAULT_CUSTOM_OPENAI_MAX_TOKENS
 
     @classmethod
     def get_claude_model_info(cls, model_id: Optional[str] = None) -> Dict:
@@ -919,7 +1004,7 @@ class LLMClient:
         vision_models = cls.VISION_MODELS.get(provider, [])
         return model_name in vision_models
 
-    def __init__(self, api_key: str = None, provider: str = "openai", model: Optional[str] = None, max_tokens: int = 16384, base_url: Optional[str] = None, http_proxy: Optional[str] = None):
+    def __init__(self, api_key: str = None, provider: str = "openai", model: Optional[str] = None, max_tokens: Optional[int] = None, base_url: Optional[str] = None, http_proxy: Optional[str] = None):
         """
         Initialize LLM client
 
@@ -927,7 +1012,9 @@ class LLMClient:
             api_key: API key for the provider (not required for 'ollama')
             provider: "openai", "claude", "gemini", "ollama", or "custom_openai"
             model: Model name (uses default if None)
-            max_tokens: Maximum tokens for responses (default: 16384)
+            max_tokens: Maximum tokens for responses (default: 16384; for
+                custom_openai the active profile's Max output tokens setting,
+                or 8192 when unset, and an explicit value caps it)
             base_url: Custom API base URL (for custom_openai provider)
             http_proxy: Optional HTTP/HTTPS proxy URL, e.g. "http://user:pass@host:8080"
         """
@@ -936,18 +1023,15 @@ class LLMClient:
         # A model the provider has retired goes to its replacement here, so a
         # setting saved long ago or a typed-in id gets an answer, not an error.
         self.model = current_model_id(self.provider, model or self.DEFAULT_MODELS.get(self.provider))
-        self.max_tokens = max_tokens
         if self.provider == "custom_openai":
             # OpenAI-compatible servers (Ollama, llama.cpp, vLLM, LiteLLM and
             # similar) commonly cap max_tokens at 8192 and answer HTTP 400
             # ("max_tokens must be in the range 1-8192") for the 16384 default.
-            # Override the cap with SUPERVERTALER_CUSTOM_MAX_TOKENS if the
-            # endpoint allows more.
-            limit = self.CUSTOM_OPENAI_MAX_TOKENS
-            env_limit = os.environ.get("SUPERVERTALER_CUSTOM_MAX_TOKENS", "").strip()
-            if env_limit.isdigit() and int(env_limit) > 0:
-                limit = int(env_limit)
-            self.max_tokens = min(self.max_tokens, limit)
+            # The active profile's Max output tokens field in AI Settings sets
+            # the value; the default is 8192.
+            self.max_tokens = resolve_custom_max_tokens(max_tokens)
+        else:
+            self.max_tokens = 16384 if max_tokens is None else max_tokens
         self.base_url = base_url
         self.http_proxy = http_proxy  # e.g. "http://user:pass@127.0.0.1:8080"
 
