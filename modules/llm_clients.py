@@ -799,6 +799,7 @@ class LLMClient:
     # output budget (their thinking is drawn from it). GPT-6 reasons on every
     # request; 6.1 Sol and Astra cannot turn it off at all.
     REASONING_MODELS = ["gpt-5", "gpt-6", "o1", "o3"]
+    CUSTOM_OPENAI_MAX_TOKENS = 8192
 
     @classmethod
     def get_claude_model_info(cls, model_id: Optional[str] = None) -> Dict:
@@ -936,6 +937,17 @@ class LLMClient:
         # setting saved long ago or a typed-in id gets an answer, not an error.
         self.model = current_model_id(self.provider, model or self.DEFAULT_MODELS.get(self.provider))
         self.max_tokens = max_tokens
+        if self.provider == "custom_openai":
+            # OpenAI-compatible servers (Ollama, llama.cpp, vLLM, LiteLLM and
+            # similar) commonly cap max_tokens at 8192 and answer HTTP 400
+            # ("max_tokens must be in the range 1-8192") for the 16384 default.
+            # Override the cap with SUPERVERTALER_CUSTOM_MAX_TOKENS if the
+            # endpoint allows more.
+            limit = self.CUSTOM_OPENAI_MAX_TOKENS
+            env_limit = os.environ.get("SUPERVERTALER_CUSTOM_MAX_TOKENS", "").strip()
+            if env_limit.isdigit() and int(env_limit) > 0:
+                limit = int(env_limit)
+            self.max_tokens = min(self.max_tokens, limit)
         self.base_url = base_url
         self.http_proxy = http_proxy  # e.g. "http://user:pass@127.0.0.1:8080"
 
@@ -1308,6 +1320,8 @@ class LLMClient:
             tokens_to_use = 32768
         else:
             tokens_to_use = self.max_tokens
+        if self.provider == "custom_openai":
+            tokens_to_use = min(tokens_to_use, self.max_tokens)
 
         content = prompt
         if images:
@@ -1619,6 +1633,8 @@ class LLMClient:
             tokens_to_use = 32768
         else:
             tokens_to_use = self.max_tokens
+        if self.provider == "custom_openai":
+            tokens_to_use = min(tokens_to_use, self.max_tokens)
 
         print(f"🔵 Is reasoning model: {is_reasoning_model}, tokens_to_use: {tokens_to_use}")
 
