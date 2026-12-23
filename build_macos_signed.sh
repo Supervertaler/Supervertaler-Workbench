@@ -75,7 +75,7 @@ if [ ! -f "codesign.env" ]; then
     echo "  cp codesign.env.example codesign.env"
     echo "  # Then edit codesign.env with your Developer ID identity."
     echo ""
-    echo "See BUILD_MACOS.md → 'Code Signing & Notarization' for setup."
+    echo "See BUILD_MACOS.md → 'Signed and notarized build (distribution)' for setup."
     exit 1
 fi
 # shellcheck source=codesign.env.example
@@ -85,7 +85,7 @@ if [ -z "${CODESIGN_IDENTITY:-}" ]; then
     echo "ERROR: CODESIGN_IDENTITY not set in codesign.env"
     exit 1
 fi
-if [ -z "${NOTARIZE_PROFILE:-}" ]; then
+if [ "$SKIP_NOTARIZE" = false ] && [ -z "${NOTARIZE_PROFILE:-}" ]; then
     echo "ERROR: NOTARIZE_PROFILE not set in codesign.env"
     exit 1
 fi
@@ -163,8 +163,28 @@ echo ""
 echo "Version: v${VERSION}"
 echo ""
 
+# ── Check Okapi sidecar assets ──────────────────────────────────────────────
+# Supervertaler_macOS.spec bundles the JAR and the build copies the JRE into
+# the app after PyInstaller. Neither is committed to git.
+if [ ! -f "okapi-sidecar/dist/okapi-sidecar.jar" ]; then
+    echo "ERROR: okapi-sidecar/dist/okapi-sidecar.jar not found."
+    echo "  Supervertaler_macOS.spec bundles it."
+    echo "  See BUILD_MACOS.md → 'Okapi sidecar (JAR + JRE)'."
+    echo "  build_macos_adhoc.sh downloads the JAR and JRE automatically."
+    exit 1
+fi
+if [ ! -d "okapi-sidecar/dist/jre" ]; then
+    echo "ERROR: okapi-sidecar/dist/jre not found."
+    echo "  The build copies it into the app after PyInstaller."
+    echo "  See BUILD_MACOS.md → 'Okapi sidecar (JAR + JRE)'."
+    echo "  build_macos_adhoc.sh downloads the JAR and JRE automatically."
+    exit 1
+fi
+echo "  ✓ Okapi sidecar assets found"
+
 # ── Create / activate venv ───────────────────────────────────────────────────
 VENV_DIR=".venv-build-macos"
+PYTHON="${PYTHON:-python3}"
 
 if [ "$CLEAN" = true ] && [ -d "$VENV_DIR" ]; then
     echo "Cleaning build venv..."
@@ -172,14 +192,19 @@ if [ "$CLEAN" = true ] && [ -d "$VENV_DIR" ]; then
 fi
 
 if [ ! -d "$VENV_DIR" ]; then
-    echo "Creating build venv..."
-    python3 -m venv "$VENV_DIR"
+    echo "Creating build venv with $PYTHON..."
+    "$PYTHON" -m venv "$VENV_DIR"
 fi
 source "$VENV_DIR/bin/activate"
+
+# A PYTHONPATH exported for another Python installation makes pip skip
+# packages that it thinks are already available.
+unset PYTHONPATH
 
 echo "Installing dependencies..."
 pip install --upgrade pip setuptools wheel pyinstaller -q
 pip install -e . -q
+pip install -r requirements.txt -q
 
 # ── Generate .icns if missing ────────────────────────────────────────────────
 if [ ! -f "assets/icon.icns" ]; then
