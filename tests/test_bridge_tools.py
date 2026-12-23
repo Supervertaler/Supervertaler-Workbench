@@ -751,6 +751,12 @@ def test_the_instance_handshake_names_the_project_and_goes_when_the_bridge_stops
 
     legacy = tmp_path / "workbench" / "runtime" / "sidekick-bridge.json"
     assert legacy.exists()  # the Trados plugin still finds Workbench the old way
+    legacy_payload = json.loads(legacy.read_text(encoding="utf-8"))
+    assert legacy_payload["startedAt"].endswith("+00:00")
+    if os.name != "nt":
+        import stat as _stat
+        assert _stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert _stat.S_IMODE(legacy.stat().st_mode) == 0o600
     bridge.stop()
     assert not path.exists() and not legacy.exists()
 

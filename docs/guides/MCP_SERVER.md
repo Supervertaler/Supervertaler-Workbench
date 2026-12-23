@@ -224,16 +224,18 @@ The server resolves the data folder exactly like Workbench
 2. otherwise `~/Supervertaler`.
 
 Handshakes are read from `<data folder>/workbench/runtime/instances/bridge-*.json` (fallback
-`<data folder>/workbench/runtime/bridge.json`). The last good tool registry is cached at
-`<app data>/Supervertaler/mcp-tools-cache-workbench.json` so `tools/list` still works when
-Workbench is closed.
+`<data folder>/workbench/runtime/sidekick-bridge.json`, then legacy `bridge.json`). The last good
+tool registry is cached at `<app data>/Supervertaler/mcp-tools-cache-workbench.json` so
+`tools/list` still works when Workbench is closed.
 
 ## Security
 
 - The bridge binds to `127.0.0.1` on a random port only, and requires the per-session bearer token
   written in the handshake file. Nothing is exposed to the network.
-- Handshake files are owner-only (`0600`) and the instances directory is `0700`; the server ignores
-  symlinks and files owned by another user, and tightens an older `0644` handshake on read.
+- Handshake files (both the per-instance files and the shared `sidekick-bridge.json`) are
+  written atomically and owner-only (`0600`); the runtime and instances directories are `0700`.
+  The server ignores symlinks and files owned by another user, and tightens an older `0644`
+  handshake on read.
 - The HTTP client ignores `http_proxy`/`https_proxy` environment variables, never follows
   redirects, and refuses registry paths that would leave the loopback bridge.
 - Tool names and paths come only from the Workbench bridge registry; unknown tools and invalid

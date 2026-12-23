@@ -156,7 +156,9 @@ def workbench(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: True)
     monkeypatch.setattr(mcp_server, "_TOOL_CACHE", {})
     monkeypatch.setattr(mcp_server, "_LAST_CACHE_TEXT", {})
+    monkeypatch.setattr(mcp_server, "_LAST_LIVE_FETCH", {})
     monkeypatch.setattr(mcp_server, "_IDENTITY_CACHE", {})
+    monkeypatch.setattr(mcp_server, "_MCP_TOOLS_CACHE", {})
 
     yield bridge, tmp_path, instances
     bridge.close()
@@ -327,6 +329,20 @@ def test_stdio_forces_utf8_even_with_cp1252_env():
     assert "Перевод" in message["error"]["message"]
 
 
+def test_stdio_survives_lone_surrogate_in_request():
+    # json.dumps emits "\ud800" for a lone surrogate; the response must not
+    # crash the strict stdout encoder.
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "\ud800"}) + "\n"
+    proc = subprocess.run(
+        [sys.executable, "-m", "modules.mcp_server"],
+        input=payload.encode("utf-8"), capture_output=True,
+        cwd=ROOT, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    message = json.loads(proc.stdout.decode("utf-8").splitlines()[0])
+    assert message["error"]["code"] == -32601
+
+
 def test_unknown_protocol_version_falls_back_to_default():
     assert mcp_server._negotiate_protocol_version("1999-01-01") == mcp_server.DEFAULT_PROTOCOL_VERSION
     assert mcp_server._negotiate_protocol_version("2024-11-05") == "2024-11-05"
@@ -361,8 +377,20 @@ def test_posix_pid_probe_treats_permission_error_as_alive(monkeypatch):
     def _eperm(pid, sig):
         raise PermissionError("not yours")
 
+    monkeypatch.setattr(mcp_server.sys, "platform", "linux")
     monkeypatch.setattr(mcp_server.os, "kill", _eperm)
     assert mcp_server._pid_exists(4242) is True
+
+
+def test_pid_probe_rejects_out_of_range_pid(monkeypatch):
+    def _boom(pid, sig):
+        raise AssertionError("os.kill must not be called with an invalid PID")
+
+    monkeypatch.setattr(mcp_server.sys, "platform", "linux")
+    monkeypatch.setattr(mcp_server.os, "kill", _boom)
+    assert mcp_server._pid_exists(0) is False
+    assert mcp_server._pid_exists(-1) is False
+    assert mcp_server._pid_exists(1 << 40) is False
 
 
 def test_identity_rejects_pid_reused_after_handshake(monkeypatch):
@@ -394,6 +422,51 @@ def test_registry_is_fetched_once_per_bridge_process(workbench):
     mcp_server.call_tool("get_active_project", {})
     registry_gets = [r for r in bridge.requests if r[1] == "/v1/tools"]
     assert len(registry_gets) == 1
+
+
+def test_tools_list_offline_uses_disk_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("SUPERVERTALER_BRIDGE_FILE", raising=False)
+    monkeypatch.delenv("SUPERVERTALER_TRADOS_INSTANCE", raising=False)
+    monkeypatch.setattr(mcp_server, "user_data_root", lambda: tmp_path)
+    cache = tmp_path / "cache" / "tools.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps(REGISTRY), encoding="utf-8")
+    monkeypatch.setattr(mcp_server, "cache_path", lambda: cache)
+    monkeypatch.setattr(mcp_server, "_TOOL_CACHE", {})
+    monkeypatch.setattr(mcp_server, "_LAST_LIVE_FETCH", {})
+    monkeypatch.setattr(mcp_server, "_MCP_TOOLS_CACHE", {})
+    assert [t["name"] for t in mcp_server.mcp_tools()] == [
+        "get_active_project", "check_numbers", "go_to_segment",
+    ]
+
+
+def test_unknown_tool_refresh_is_rate_limited(workbench):
+    bridge, _, _ = workbench
+    mcp_server.mcp_tools()
+    for _ in range(3):
+        with pytest.raises(mcp_server.UnknownTool):
+            mcp_server.call_tool("does_not_exist", {})
+    registry_gets = [r for r in bridge.requests if r[1] == "/v1/tools"]
+    assert len(registry_gets) == 1
+
+
+def test_transport_error_keeps_registry_cache(workbench, monkeypatch):
+    bridge, _, _ = workbench
+    mcp_server.mcp_tools()
+    key = mcp_server._instance_key(mcp_server.resolve().chosen)
+    original_http = mcp_server._http
+
+    def failing_http(inst, method, path, body=None, timeout=None):
+        if path.startswith("/v1/project"):
+            raise mcp_server.BridgeUnavailable("bridge went away")
+        if timeout is None:
+            return original_http(inst, method, path, body)
+        return original_http(inst, method, path, body, timeout)
+
+    monkeypatch.setattr(mcp_server, "_http", failing_http)
+    result = mcp_server.call_tool("get_active_project", {})
+    assert "bridge went away" in _json_text(result)["error"]
+    assert key in mcp_server._TOOL_CACHE
 
 
 def test_live_instances_finds_data_root_with_glob_characters(tmp_path, monkeypatch):
@@ -515,6 +588,42 @@ def test_read_handshake_rejects_symlink_and_tightens_permissions(tmp_path):
     inst = mcp_server._read_handshake(target)
     assert inst is not None
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("filename", ["sidekick-bridge.json", "bridge.json"])
+def test_live_instances_reads_shared_handshake_fallback(tmp_path, monkeypatch, filename):
+    monkeypatch.delenv("SUPERVERTALER_BRIDGE_FILE", raising=False)
+    monkeypatch.delenv("SUPERVERTALER_TRADOS_INSTANCE", raising=False)
+    runtime = tmp_path / "workbench" / "runtime"
+    runtime.mkdir(parents=True)
+    path = runtime / filename
+    path.write_text(json.dumps({
+        "version": 1, "port": 12345, "token": "t", "pid": os.getpid(),
+        "startedAt": _now_iso(),
+    }), encoding="utf-8")
+    os.chmod(path, 0o644)
+    monkeypatch.setattr(mcp_server, "user_data_root", lambda: tmp_path)
+    monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: True)
+    monkeypatch.setattr(mcp_server, "_IDENTITY_CACHE", {})
+    found = mcp_server.live_instances()
+    assert [i.port for i in found] == [12345]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_naive_started_at_is_treated_as_local():
+    naive = "2026-12-23T10:00:00"
+    expected = datetime.fromisoformat(naive).astimezone().timestamp()
+    assert mcp_server._parse_started_at(naive) == pytest.approx(expected)
+
+
+def test_read_handshake_rejects_out_of_range_port(tmp_path):
+    path = tmp_path / "handshake.json"
+    path.write_text(json.dumps({
+        "port": 70000, "token": "t", "pid": 1234,
+        "startedAt": _now_iso(),
+    }), encoding="utf-8")
+    assert mcp_server._read_handshake(path) is None
 
 
 def test_send_maps_broken_pipe_to_client_disconnected(monkeypatch):

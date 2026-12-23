@@ -25,7 +25,8 @@ How this server finds Workbench (same files as the official exe)
   fallback ``~/Supervertaler``.
 * per-instance handshakes:
   ``<data root>/workbench/runtime/instances/bridge-<pid>.json``
-  (fallback ``<data root>/workbench/runtime/bridge.json``).
+  (fallback ``<data root>/workbench/runtime/sidekick-bridge.json``,
+  then legacy ``bridge.json``).
 * each handshake holds ``port``, ``token``, ``pid``, ``startedAt``,
   ``processName``, ``projectName``.
 
@@ -47,6 +48,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -63,9 +65,12 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 HTTP_TIMEOUT_SECONDS = 300
 # Registry/discovery requests are cheap and must not inherit the long tool timeout.
 REGISTRY_TIMEOUT_SECONDS = 10
+# An unknown tool may trigger one registry refresh, but not one per call.
+REGISTRY_REFRESH_MIN_INTERVAL_SECONDS = 5.0
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 MAX_RESPONSE_CHUNK = 64 * 1024
+MAX_HANDSHAKE_BYTES = 1024 * 1024
 # Slack between process start and handshake write (mirrors the C# client).
 PROCESS_START_TOLERANCE_SECONDS = 30.0
 
@@ -166,47 +171,86 @@ class BridgeInstance:
         return f"Supervertaler Workbench (no project open, PID {self.pid})"
 
 
-def _read_handshake(path: str | Path) -> Optional[BridgeInstance]:
-    p = Path(path)
+def _open_owned_regular(path: Path) -> Optional[tuple[int, Any]]:
+    """Open a user-owned regular file without following symlinks.
+
+    Returns ``(fd, stat_result)`` or ``None``.  The caller must close the fd.
+    """
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
-        st = p.lstat()
+        fd = os.open(str(path), flags)
     except OSError:
         return None
-    # Never follow symlinks: the handshake carries the bridge bearer token.
-    if not stat.S_ISREG(st.st_mode):
-        return None
-    if hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return None
-    # Older Workbench versions wrote the token file with the default umask
-    # (0644). Tighten it on read; the patched bridge writes 0600 directly.
-    if os.name != "nt" and (st.st_mode & 0o077):
-        try:
-            os.chmod(p, 0o600)
-        except OSError:
-            pass
     try:
-        data = json.loads(p.read_text(encoding="utf-8-sig"))
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            os.close(fd)
+            return None
+        return fd, st
     except Exception:
+        os.close(fd)
         return None
-    if not isinstance(data, dict):
+
+
+def _read_fd_text(fd: int, limit: int) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = os.read(fd, 64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("file is too large")
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8-sig", "replace")
+
+
+def _read_handshake(path: str | Path) -> Optional[BridgeInstance]:
+    opened = _open_owned_regular(Path(path))
+    if opened is None:
         return None
+    fd, st = opened
     try:
-        port = int(data.get("port") or 0)
-        token = str(data.get("token") or "")
-        pid = int(data.get("pid") or 0)
-    except (TypeError, ValueError):
-        return None
-    if port <= 0 or not token:
-        return None
-    return BridgeInstance(
-        port=port,
-        token=token,
-        pid=pid,
-        started_at=str(data.get("startedAt") or ""),
-        process_name=str(data.get("processName") or ""),
-        project_name=str(data.get("projectName") or ""),
-        started_mtime=st.st_mtime,
-    )
+        try:
+            data = json.loads(_read_fd_text(fd, MAX_HANDSHAKE_BYTES))
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        try:
+            port = int(data.get("port") or 0)
+            token = str(data.get("token") or "")
+            pid = int(data.get("pid") or 0)
+        except (TypeError, ValueError):
+            return None
+        if not (1 <= port <= 65535) or not token:
+            return None
+        if pid < 0 or pid > 0xFFFFFFFF:
+            return None
+        # Older Workbench versions wrote the token file with the default umask
+        # (0644). Tighten it only after the file is confirmed to be a handshake.
+        if os.name != "nt" and (st.st_mode & 0o077):
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+        return BridgeInstance(
+            port=port,
+            token=token,
+            pid=pid,
+            started_at=str(data.get("startedAt") or ""),
+            process_name=str(data.get("processName") or ""),
+            project_name=str(data.get("projectName") or ""),
+            started_mtime=st.st_mtime,
+        )
+    finally:
+        os.close(fd)
 
 
 def _parse_started_at(value: str) -> Optional[float]:
@@ -221,7 +265,8 @@ def _parse_started_at(value: str) -> Optional[float]:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        # Legacy shared handshakes stored naive local time (datetime.now()).
+        dt = dt.astimezone()
     return dt.timestamp()
 
 
@@ -250,7 +295,7 @@ def _win_pid_exists(pid: int) -> bool:
 
 
 def _pid_exists(pid: int) -> bool:
-    if pid <= 0:
+    if pid <= 0 or pid > 0xFFFFFFFF:
         return False
     if sys.platform == "win32":
         return _win_pid_exists(pid)
@@ -260,7 +305,7 @@ def _pid_exists(pid: int) -> bool:
         return False
     except PermissionError:
         return True  # EPERM: the process exists, just not ours
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 
@@ -331,7 +376,10 @@ def _process_name(pid: int) -> str:
             out = subprocess.check_output(
                 ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 stderr=subprocess.DEVNULL, timeout=5).decode("utf-8", "replace")
-            return out.strip().strip('"').split('","')[0].strip().strip('"')
+            out = out.strip()
+            if not out.startswith('"'):
+                return ""
+            return out.strip('"').split('","')[0].strip().strip('"')
         out = subprocess.check_output(
             ["ps", "-p", str(pid), "-o", "comm="],
             stderr=subprocess.DEVNULL, timeout=5).decode("utf-8", "replace").strip()
@@ -384,6 +432,8 @@ def _pid_alive(inst: BridgeInstance) -> bool:
         return cached
     alive = _identity_matches(inst)
     _IDENTITY_CACHE[key] = alive
+    while len(_IDENTITY_CACHE) > 64:
+        _IDENTITY_CACHE.pop(next(iter(_IDENTITY_CACHE)))
     if not alive:
         log(f"ignoring handshake for PID {inst.pid}: "
             "process started after the handshake (PID reused)")
@@ -414,11 +464,15 @@ def live_instances() -> list[BridgeInstance]:
         found.append(inst)
 
     if not found:
-        shared = runtime_dir() / "bridge.json"
-        if shared.exists():
-            inst = _read_handshake(shared)
-            if inst is not None and _pid_alive(inst):
-                found.append(inst)
+        # Workbench writes the shared handshake as sidekick-bridge.json; older
+        # builds/tools used bridge.json, so accept either.
+        for shared_name in ("sidekick-bridge.json", "bridge.json"):
+            shared = runtime_dir() / shared_name
+            if shared.exists():
+                inst = _read_handshake(shared)
+                if inst is not None and _pid_alive(inst):
+                    found.append(inst)
+                    break
     return found
 
 
@@ -507,8 +561,14 @@ def _bridge_url(inst: BridgeInstance, path: str) -> str:
     if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
         raise BridgeUnavailable("Supervertaler Workbench returned an invalid tool path.")
     url = inst.base_url + path
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "http" or parts.hostname != "127.0.0.1" or parts.port != inst.port:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise BridgeUnavailable(
+            "Supervertaler Workbench returned an invalid tool path."
+        )
+    if parts.scheme != "http" or parts.hostname != "127.0.0.1" or port != inst.port:
         raise BridgeUnavailable(
             "Supervertaler Workbench returned a tool path outside the local bridge."
         )
@@ -517,23 +577,29 @@ def _bridge_url(inst: BridgeInstance, path: str) -> str:
 
 def _read_body(resp: Any, timeout: float) -> str:
     deadline = time.monotonic() + timeout
-    chunks: list[bytes] = []
-    total = 0
+    buffer = bytearray()
+    # read1() returns as soon as one chunk is available instead of blocking
+    # until a full MAX_RESPONSE_CHUNK arrives, so the deadline stays meaningful
+    # against a slow-drip response.
+    read = getattr(resp, "read1", None) or resp.read
     while True:
-        chunk = resp.read(MAX_RESPONSE_CHUNK)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_RESPONSE_BYTES:
-            raise BridgeUnavailable(
-                "The response from Supervertaler Workbench is larger than expected."
-            )
-        chunks.append(chunk)
         if time.monotonic() > deadline:
             raise BridgeUnavailable(
                 "Timed out reading the response from Supervertaler Workbench."
             )
-    return b"".join(chunks).decode("utf-8", "replace")
+        chunk = read(MAX_RESPONSE_CHUNK)
+        if not chunk:
+            break
+        if len(buffer) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise BridgeUnavailable(
+                "The response from Supervertaler Workbench is larger than expected."
+            )
+        buffer.extend(chunk)
+    if time.monotonic() > deadline:
+        raise BridgeUnavailable(
+            "Timed out reading the response from Supervertaler Workbench."
+        )
+    return buffer.decode("utf-8", "replace")
 
 
 def _http(
@@ -580,20 +646,31 @@ def _http(
 _TOOL_CACHE: dict[tuple[int, str, int, str], list[dict[str, Any]]] = {}
 # Last text written to each cache path, so unchanged registries are not rewritten.
 _LAST_CACHE_TEXT: dict[str, str] = {}
+# Last time each bridge's registry was fetched live (monotonic seconds).
+_LAST_LIVE_FETCH: dict[tuple[int, str, int, str], float] = {}
 
 
 def _instance_key(inst: BridgeInstance) -> tuple[int, str, int, str]:
     return (inst.pid, inst.started_at, inst.port, inst.process_name)
 
 
+def _trim_mapping(mapping: dict, limit: int) -> None:
+    while len(mapping) > limit:
+        mapping.pop(next(iter(mapping)))
+
+
 def _load_cache() -> list[dict[str, Any]]:
-    try:
-        data = json.loads(cache_path().read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    opened = _open_owned_regular(cache_path())
+    if opened is None:
         return []
+    fd, _st = opened
+    try:
+        data = json.loads(_read_fd_text(fd, MAX_RESPONSE_BYTES))
     except Exception as exc:
         log(f"could not read tool cache: {exc}")
         return []
+    finally:
+        os.close(fd)
     tools = data.get("tools") if isinstance(data, dict) else None
     if not isinstance(tools, list):
         return []
@@ -601,29 +678,44 @@ def _load_cache() -> list[dict[str, Any]]:
 
 
 def _save_cache(registry: dict[str, Any]) -> None:
+    tmp: Optional[Path] = None
     try:
         text = json.dumps(registry, ensure_ascii=False)
         p = cache_path()
         key = str(p)
-        if _LAST_CACHE_TEXT.get(key) == text:
+        if _LAST_CACHE_TEXT.get(key) == text and p.exists():
             return
         try:
             if p.exists() and p.read_text(encoding="utf-8") == text:
                 _LAST_CACHE_TEXT[key] = text
+                _trim_mapping(_LAST_CACHE_TEXT, 8)
                 return
         except OSError:
             pass
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(text, encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=p.name + ".", suffix=".tmp", dir=str(p.parent)
+        )
+        tmp = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if os.name != "nt":
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
         os.replace(tmp, p)
+        tmp = None
         _LAST_CACHE_TEXT[key] = text
+        _trim_mapping(_LAST_CACHE_TEXT, 8)
     except Exception as exc:
         log(f"could not save tool cache: {exc}")
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def load_tools(
@@ -632,13 +724,23 @@ def load_tools(
 ) -> list[dict[str, Any]]:
     """Live registry from the bridge (cached per bridge process), else disk cache."""
     if inst is None:
-        inst = resolve().chosen
+        try:
+            inst = resolve().chosen
+        except BridgeUnavailable as exc:
+            log(f"could not resolve Workbench for tools: {exc}")
+            return _load_cache()
     key = _instance_key(inst)
+    cached = _TOOL_CACHE.get(key)
     if not refresh:
-        cached = _TOOL_CACHE.get(key)
         if cached is not None:
             return cached
+    elif cached is not None:
+        last = _LAST_LIVE_FETCH.get(key, 0.0)
+        if time.monotonic() - last < REGISTRY_REFRESH_MIN_INTERVAL_SECONDS:
+            return cached
     try:
+        _LAST_LIVE_FETCH[key] = time.monotonic()
+        _trim_mapping(_LAST_LIVE_FETCH, 16)
         status, text = _http(
             inst, "GET", "/v1/tools", timeout=REGISTRY_TIMEOUT_SECONDS
         )
@@ -649,6 +751,7 @@ def load_tools(
                 tools = [t for t in tools if isinstance(t, dict)]
                 if tools:
                     _TOOL_CACHE[key] = tools
+                    _trim_mapping(_TOOL_CACHE, 16)
                     _save_cache(registry)
                     return tools
     except Exception as exc:
@@ -722,9 +825,18 @@ def with_instance_param(schema: Any) -> dict[str, Any]:
     return schema
 
 
+# Memoise the MCP-facing tool list per registry list object.  tools/list is
+# small but deep-copying every schema on each call is wasted work.
+_MCP_TOOLS_CACHE: dict[int, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
+
+
 def mcp_tools() -> list[dict[str, Any]]:
+    registry = load_tools()
+    cached = _MCP_TOOLS_CACHE.get(id(registry))
+    if cached is not None and cached[0] is registry:
+        return cached[1]
     tools = []
-    for t in load_tools():
+    for t in registry:
         name = t.get("name")
         if not name:
             continue
@@ -735,6 +847,8 @@ def mcp_tools() -> list[dict[str, Any]]:
                 t.get("inputSchema") or {"type": "object", "properties": {}}
             ),
         })
+    _MCP_TOOLS_CACHE[id(registry)] = (registry, tools)
+    _trim_mapping(_MCP_TOOLS_CACHE, 16)
     return tools
 
 
@@ -847,7 +961,6 @@ def call_tool(name: str, arguments: Any) -> dict[str, Any]:
         else:
             status, text = _http(sel.chosen, "GET", path + build_query(tool, arguments))
     except BridgeUnavailable as exc:
-        _TOOL_CACHE.pop(_instance_key(sel.chosen), None)
         return text_result(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
 
     if is_write or wanted is not None:
@@ -874,7 +987,7 @@ def _configure_stdio() -> None:
     """Force UTF-8 and LF framing on stdio (Windows pipes default to ANSI)."""
     settings = (
         (sys.stdin, {"encoding": "utf-8", "errors": "replace"}),
-        (sys.stdout, {"encoding": "utf-8", "errors": "strict", "newline": "\n"}),
+        (sys.stdout, {"encoding": "utf-8", "errors": "backslashreplace", "newline": "\n"}),
         (sys.stderr, {"encoding": "utf-8", "errors": "backslashreplace"}),
     )
     for stream, kwargs in settings:
@@ -982,26 +1095,64 @@ def handle(message: Any) -> None:
     send_error(req_id, -32601, f"Method not found: {method}")
 
 
+def _read_request_line() -> Optional[str]:
+    """Read one JSON-RPC line, enforcing MAX_REQUEST_BYTES on encoded bytes.
+
+    Returns None at EOF, "" for a line that was ignored (too large / not
+    UTF-8), otherwise the line text.
+    """
+    raw_stdin = getattr(sys.stdin, "buffer", None)
+    if raw_stdin is not None:
+        try:
+            raw = raw_stdin.readline(MAX_REQUEST_BYTES + 1)
+        except (BrokenPipeError, OSError):
+            return None
+        if not raw:
+            return None
+        if len(raw) > MAX_REQUEST_BYTES:
+            while not raw.endswith(b"\n"):
+                try:
+                    more = raw_stdin.readline(MAX_REQUEST_BYTES)
+                except (BrokenPipeError, OSError):
+                    break
+                if not more:
+                    break
+                raw = more
+            log("ignoring oversized JSON-RPC message")
+            return ""
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            log("ignoring non-UTF-8 JSON-RPC message")
+            return ""
+
+    # Fallback for test doubles / unusual streams without a binary buffer.
+    try:
+        line = sys.stdin.readline(MAX_REQUEST_BYTES + 1)
+    except (BrokenPipeError, OSError):
+        return None
+    if not line:
+        return None
+    if len(line) > MAX_REQUEST_BYTES:
+        while not line.endswith("\n"):
+            more = sys.stdin.readline(MAX_REQUEST_BYTES)
+            if not more:
+                break
+            line = more
+        log("ignoring oversized JSON-RPC message")
+        return ""
+    return line
+
+
 def run_stdio() -> int:
     """Serve MCP over stdin/stdout until the client closes stdin."""
     _configure_stdio()
     log(f"started; data root = {user_data_root()}")
     try:
         while True:
-            try:
-                line = sys.stdin.readline(MAX_REQUEST_BYTES + 1)
-            except (BrokenPipeError, OSError):
+            line = _read_request_line()
+            if line is None:
                 break
-            if not line:
-                break
-            if len(line) > MAX_REQUEST_BYTES:
-                while not line.endswith("\n"):
-                    more = sys.stdin.readline(MAX_REQUEST_BYTES)
-                    if not more:
-                        break
-                    line = more
-                log("ignoring oversized JSON-RPC message")
-                continue
             line = line.strip()
             if not line:
                 continue
