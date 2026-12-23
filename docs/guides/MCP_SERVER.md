@@ -67,7 +67,7 @@ Three equivalent ways:
 3. **From the standalone macOS app** (the `modules` folder is bundled as resources):
 
    ```bash
-   /usr/bin/python3 "/Applications/Supervertaler.app/Contents/Resources/modules/mcp_server.py"
+   python3 "/Applications/Supervertaler.app/Contents/Resources/modules/mcp_server.py"
    ```
 
 Running it by hand waits for JSON-RPC on stdin, so you normally do not start it yourself — your MCP
@@ -104,7 +104,7 @@ If the package is not installed, point Hermes at the script instead:
 
 ```bash
 hermes mcp add supervertaler-workbench \
-  --command /usr/bin/python3 \
+  --command python3 \
   --args /path/to/Supervertaler-Workbench/modules/mcp_server.py
 hermes mcp test supervertaler-workbench
 ```
@@ -232,6 +232,12 @@ Workbench is closed.
 
 - The bridge binds to `127.0.0.1` on a random port only, and requires the per-session bearer token
   written in the handshake file. Nothing is exposed to the network.
+- Handshake files are owner-only (`0600`) and the instances directory is `0700`; the server ignores
+  symlinks and files owned by another user, and tightens an older `0644` handshake on read.
+- The HTTP client ignores `http_proxy`/`https_proxy` environment variables, never follows
+  redirects, and refuses registry paths that would leave the loopback bridge.
+- Tool names and paths come only from the Workbench bridge registry; unknown tools and invalid
+  parameters are reported as JSON-RPC errors (`-32602`), never as executed calls.
 - The server never prints anything but MCP messages to stdout; logs go to stderr.
 - All project tools are read-only except moving the cursor (`go_to_segment`). The bridge itself
   enforces this in `modules/bridge_tools.py`.
@@ -243,6 +249,6 @@ Workbench is closed.
 | “Supervertaler Workbench is not running (no Supervertaler bridge found)” | Start Workbench. If it is running, run `python -m modules.mcp_server --check` to see the data root it looks in. |
 | `{"ok": false, "error": "No project is open in Supervertaler Workbench. Ask the user to open one."}` | Open a `.svproj` project in Workbench. |
 | Tool list is empty | Workbench was never started with a project open since the cache was cleared; open Workbench and open a project, then retry. |
-| `unknown tool '…'` | The Workbench version is older than the tool list; update Workbench. |
+| `Unknown tool: …` (JSON-RPC `-32602`) | The Workbench version is older than the tool list; update Workbench. |
 | Multiple windows: write refused | Pass `instance` (part of the project name) or close the other window. |
 | MCP client cannot start the command | Check that `supervertaler-mcp` is on `PATH` (pip install) or use the absolute path to `modules/mcp_server.py` with your Python interpreter. |

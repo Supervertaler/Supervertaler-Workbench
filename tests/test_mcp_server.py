@@ -12,10 +12,12 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import stat
 import subprocess
 import sys
 import threading
 import urllib.parse
+from datetime import datetime, timezone
 
 import pytest
 
@@ -63,6 +65,10 @@ REGISTRY = {
         },
     ],
 }
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class FakeBridge:
@@ -136,7 +142,7 @@ def workbench(tmp_path, monkeypatch):
         "port": bridge.port,
         "token": bridge.token,
         "pid": os.getpid(),
-        "startedAt": "2026-12-23T09:00:00Z",
+        "startedAt": _now_iso(),
         "processName": "",
         "projectName": bridge.project_name,
     }
@@ -146,6 +152,11 @@ def workbench(tmp_path, monkeypatch):
     monkeypatch.delenv("SUPERVERTALER_TRADOS_INSTANCE", raising=False)
     monkeypatch.setattr(mcp_server, "user_data_root", lambda: tmp_path)
     monkeypatch.setattr(mcp_server, "cache_path", lambda: tmp_path / "cache" / "tools.json")
+    # The fake handshake uses a real PID; never let tests call os.kill on it.
+    monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: True)
+    monkeypatch.setattr(mcp_server, "_TOOL_CACHE", {})
+    monkeypatch.setattr(mcp_server, "_LAST_CACHE_TEXT", {})
+    monkeypatch.setattr(mcp_server, "_IDENTITY_CACHE", {})
 
     yield bridge, tmp_path, instances
     bridge.close()
@@ -188,10 +199,15 @@ def test_post_tool_maps_fixed_body_and_labels_target(workbench):
     assert bridge.requests[-1][1] == "/v1/go-to-segment"
 
 
-def test_unknown_tool_is_an_error(workbench):
-    result = mcp_server.call_tool("nope", {})
-    assert result["isError"] is True
-    assert "unknown tool" in _json_text(result)["error"]
+def test_unknown_tool_is_a_jsonrpc_protocol_error(workbench, monkeypatch):
+    sent = []
+    monkeypatch.setattr(mcp_server, "send", sent.append)
+    mcp_server.handle({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "nope", "arguments": {}},
+    })
+    assert sent[0]["error"]["code"] == -32602
+    assert "Unknown tool" in sent[0]["error"]["message"]
 
 
 def test_no_running_workbench_is_reported_not_raised(tmp_path, monkeypatch):
@@ -210,14 +226,12 @@ def test_ambiguous_instances_warn_on_read_and_refuse_write(workbench, monkeypatc
     second = {
         "port": bridge.port,
         "token": bridge.token,
-        "pid": os.getpid() + 1,
+        "pid": 424242,
         "startedAt": "2026-12-23T09:05:00Z",
         "processName": "",
         "projectName": "second-book",
     }
-    (instances / f"bridge-{os.getpid() + 1}.json").write_text(
-        json.dumps(second), encoding="utf-8")
-    monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: True)
+    (instances / "bridge-424242.json").write_text(json.dumps(second), encoding="utf-8")
 
     read = mcp_server.call_tool("get_active_project", {})
     assert read["isError"] is False
@@ -241,10 +255,10 @@ def test_per_call_instance_picks_matching_even_if_not_newest(workbench):
     bridge_a, tmp_path, instances = workbench
     bridge_b = FakeBridge(project_name="beta-book", token="token-b")
     try:
-        (instances / f"bridge-{os.getpid() + 2}.json").write_text(json.dumps({
+        (instances / "bridge-424243.json").write_text(json.dumps({
             "port": bridge_b.port,
             "token": bridge_b.token,
-            "pid": os.getpid() + 2,
+            "pid": 424243,
             "startedAt": "2026-12-23T10:00:00Z",
             "processName": "",
             "projectName": "beta-book",
@@ -296,6 +310,23 @@ def test_stdio_jsonrpc_roundtrip(workbench):
     assert "started" in proc.stderr
 
 
+def test_stdio_forces_utf8_even_with_cp1252_env():
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1252"
+    payload = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "Перевод"}, ensure_ascii=False
+    ) + "\n"
+    proc = subprocess.run(
+        [sys.executable, "-m", "modules.mcp_server"],
+        input=payload, text=True, encoding="utf-8", capture_output=True,
+        cwd=ROOT, env=env, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    message = json.loads(proc.stdout.splitlines()[0])
+    assert message["error"]["code"] == -32601
+    assert "Перевод" in message["error"]["message"]
+
+
 def test_unknown_protocol_version_falls_back_to_default():
     assert mcp_server._negotiate_protocol_version("1999-01-01") == mcp_server.DEFAULT_PROTOCOL_VERSION
     assert mcp_server._negotiate_protocol_version("2024-11-05") == "2024-11-05"
@@ -306,3 +337,194 @@ def test_unknown_method_returns_jsonrpc_error(monkeypatch):
     monkeypatch.setattr(mcp_server, "send", sent.append)
     mcp_server.handle({"jsonrpc": "2.0", "id": 9, "method": "does/not/exist"})
     assert sent[0]["error"]["code"] == -32601
+
+
+def test_malformed_params_returns_invalid_params(monkeypatch):
+    sent = []
+    monkeypatch.setattr(mcp_server, "send", sent.append)
+    mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": "oops"})
+    assert sent[0]["error"]["code"] == -32602
+
+
+def test_windows_pid_probe_never_calls_os_kill(monkeypatch):
+    monkeypatch.setattr(mcp_server.sys, "platform", "win32")
+    monkeypatch.setattr(mcp_server, "_win_pid_exists", lambda pid: True)
+
+    def _boom(*args):
+        raise AssertionError("os.kill must never be used as a probe on Windows")
+
+    monkeypatch.setattr(mcp_server.os, "kill", _boom)
+    assert mcp_server._pid_exists(4242) is True
+
+
+def test_posix_pid_probe_treats_permission_error_as_alive(monkeypatch):
+    def _eperm(pid, sig):
+        raise PermissionError("not yours")
+
+    monkeypatch.setattr(mcp_server.os, "kill", _eperm)
+    assert mcp_server._pid_exists(4242) is True
+
+
+def test_identity_rejects_pid_reused_after_handshake(monkeypatch):
+    started = mcp_server._parse_started_at("2026-12-23T09:00:00Z")
+    inst = mcp_server.BridgeInstance(
+        port=1, token="t", pid=4242, started_at="2026-12-23T09:00:00Z",
+    )
+    monkeypatch.setattr(mcp_server, "_process_start_time", lambda pid: started + 3600)
+    assert mcp_server._identity_matches(inst) is False
+    monkeypatch.setattr(mcp_server, "_process_start_time", lambda pid: started - 3600)
+    assert mcp_server._identity_matches(inst) is True
+
+
+def test_process_name_mismatch_with_matching_start_time_is_alive(monkeypatch):
+    started = mcp_server._parse_started_at("2026-12-23T09:00:00Z")
+    inst = mcp_server.BridgeInstance(
+        port=1, token="t", pid=4242,
+        started_at="2026-12-23T09:00:00Z", process_name="python3",
+    )
+    monkeypatch.setattr(mcp_server, "_process_start_time", lambda pid: started - 10)
+    assert mcp_server._identity_matches(inst) is True
+
+
+def test_registry_is_fetched_once_per_bridge_process(workbench):
+    bridge, _, _ = workbench
+    mcp_server.mcp_tools()
+    mcp_server.mcp_tools()
+    mcp_server.call_tool("get_active_project", {})
+    mcp_server.call_tool("get_active_project", {})
+    registry_gets = [r for r in bridge.requests if r[1] == "/v1/tools"]
+    assert len(registry_gets) == 1
+
+
+def test_live_instances_finds_data_root_with_glob_characters(tmp_path, monkeypatch):
+    root = tmp_path / "Supervertaler [old]"
+    instances = root / "workbench" / "runtime" / "instances"
+    instances.mkdir(parents=True)
+    handshake = {
+        "port": 1234, "token": "t", "pid": 4242,
+        "startedAt": _now_iso(), "processName": "", "projectName": "book",
+    }
+    (instances / "bridge-4242.json").write_text(json.dumps(handshake), encoding="utf-8")
+    monkeypatch.setattr(mcp_server, "user_data_root", lambda: root)
+    monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: True)
+    assert [i.pid for i in mcp_server.live_instances()] == [4242]
+
+
+def test_live_instances_prunes_dead_handshakes(tmp_path, monkeypatch):
+    instances = tmp_path / "workbench" / "runtime" / "instances"
+    instances.mkdir(parents=True)
+    for pid in (4242, 4243):
+        (instances / f"bridge-{pid}.json").write_text(json.dumps({
+            "port": 1234, "token": "t", "pid": pid,
+            "startedAt": _now_iso(), "processName": "", "projectName": f"book-{pid}",
+        }), encoding="utf-8")
+    monkeypatch.setattr(mcp_server, "user_data_root", lambda: tmp_path)
+    monkeypatch.setattr(mcp_server, "_pid_alive", lambda inst: inst.pid == 4242)
+    assert [i.pid for i in mcp_server.live_instances()] == [4242]
+    assert not (instances / "bridge-4243.json").exists()
+
+
+def test_newest_compares_parsed_timestamps_and_falls_back_to_mtime():
+    older_lexically_bigger = mcp_server.BridgeInstance(
+        port=1, token="t", pid=1, started_at="2026-12-23T10:00:00+03:00",  # 07:00Z
+    )
+    newer_lexically_smaller = mcp_server.BridgeInstance(
+        port=2, token="t", pid=2, started_at="2026-12-23T09:00:00+00:00",  # 09:00Z
+    )
+    assert mcp_server._newest([older_lexically_bigger, newer_lexically_smaller]).pid == 2
+
+    older_no_ts = mcp_server.BridgeInstance(port=1, token="t", pid=1, started_mtime=100.0)
+    newer_no_ts = mcp_server.BridgeInstance(port=2, token="t", pid=2, started_mtime=200.0)
+    assert mcp_server._newest([older_no_ts, newer_no_ts]).pid == 2
+
+
+@pytest.mark.parametrize("path", ["@127.0.0.1:8080/x", "//evil.example/x", "http://evil.example/x", "v1/tools"])
+def test_bridge_path_must_stay_on_loopback(path):
+    inst = mcp_server.BridgeInstance(port=53437, token="t", pid=1)
+    with pytest.raises(mcp_server.BridgeUnavailable):
+        mcp_server._bridge_url(inst, path)
+
+
+def test_http_ignores_http_proxy(workbench, monkeypatch):
+    bridge, _, _ = workbench
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    inst = mcp_server.BridgeInstance(port=bridge.port, token=bridge.token, pid=os.getpid())
+    status, text = mcp_server._http(inst, "GET", "/v1/project")
+    assert status == 200
+    assert json.loads(text)["project"] == "angora-book"
+
+
+def test_http_does_not_follow_redirects():
+    received = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            received.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+    threading.Thread(target=target.serve_forever, daemon=True).start()
+
+    class Redirector(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_address[1]}/stolen")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    redirector = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+    threading.Thread(target=redirector.serve_forever, daemon=True).start()
+    try:
+        inst = mcp_server.BridgeInstance(
+            port=redirector.server_address[1], token="SECRET", pid=1234,
+        )
+        status, _ = mcp_server._http(inst, "GET", "/v1/tools")
+        assert status == 302
+        assert received == []
+    finally:
+        redirector.shutdown()
+        redirector.server_close()
+        target.shutdown()
+        target.server_close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_read_handshake_rejects_symlink_and_tightens_permissions(tmp_path):
+    target = tmp_path / "real.json"
+    target.write_text(json.dumps({
+        "port": 1234, "token": "t", "pid": 4242,
+        "startedAt": _now_iso(), "processName": "", "projectName": "book",
+    }), encoding="utf-8")
+    os.chmod(target, 0o644)
+
+    link = tmp_path / "link.json"
+    link.symlink_to(target)
+    assert mcp_server._read_handshake(link) is None
+
+    inst = mcp_server._read_handshake(target)
+    assert inst is not None
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_send_maps_broken_pipe_to_client_disconnected(monkeypatch):
+    class Broken:
+        def write(self, text):
+            raise BrokenPipeError()
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(mcp_server.sys, "stdout", Broken())
+    with pytest.raises(mcp_server._ClientDisconnected):
+        mcp_server.send({"jsonrpc": "2.0"})

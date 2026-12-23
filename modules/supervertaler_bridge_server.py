@@ -161,11 +161,29 @@ def _instance_handshake_path() -> Path:
 
 
 def _write_json_atomically(path: Path, payload: dict) -> None:
-    """Write to a temp file then rename, so a reader never sees half a file."""
+    """Write to a temp file then rename, so a reader never sees half a file.
+
+    The handshake carries the bridge bearer token, so it is created owner-only
+    (0600) rather than with the process umask.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+        if os.name != "nt":
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _remove_stale_instance_handshakes() -> None:
@@ -519,6 +537,11 @@ class SupervertalerBridgeServer(QObject):
             "pluginVersion": self._app_version,
             "projectName": self._project_name,
         })
+        if os.name != "nt":
+            try:
+                os.chmod(_instances_dir(), 0o700)
+            except OSError:
+                pass
 
     def note_state(self, project_name: str, app_version: str) -> None:
         """Tell the bridge which project is open, so the instance handshake
