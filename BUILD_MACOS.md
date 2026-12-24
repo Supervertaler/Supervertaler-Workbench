@@ -13,7 +13,7 @@ Both scripts use `Supervertaler_macOS.spec` from the repository root and read th
 
 ## Prerequisites
 
-- **macOS 13 (Ventura)** or later, Apple Silicon or Intel. Builds are architecture-specific; there is no universal binary, so build on the architecture you want to run on.
+- **macOS 13 (Ventura)** or later on **Apple Silicon (arm64)**. `build_macos_adhoc.sh` downloads an arm64 Okapi JRE and stops with an error on Intel Macs. Builds are architecture-specific; there is no universal binary. For Intel builds, build the sidecar JRE for x86_64 yourself (see section 2) or omit the bundled JRE and use system Java.
 - **Python 3.11** (recommended; `pyproject.toml` requires 3.10+)
 - **Git**
 - **Xcode Command Line Tools**: `xcode-select --install`
@@ -43,6 +43,8 @@ cd Supervertaler-Workbench
 
 - `okapi-sidecar-v0.2.0.jar` from release `v1.10.377`
 - `okapi-sidecar-macos-v0.1.6.zip` from release `v1.9.416` (contains the macOS arm64 JRE)
+
+The downloaded JRE bundle is **arm64 only**, so `build_macos_adhoc.sh` is limited to Apple Silicon Macs. On Intel, build the JRE locally with the command below instead.
 
 To build the sidecar yourself instead (needs JDK 17+ and Maven 3.8+):
 
@@ -271,6 +273,6 @@ python Supervertaler.py
 
 ## 10. Notes
 
-- **Apple Silicon / Intel**: PyQt6 wheels exist for both arm64 and x86_64. Build on the target architecture; universal binaries are not supported.
+- **Apple Silicon / Intel**: `build_macos_adhoc.sh` and its downloaded JRE bundle are Apple Silicon (arm64) only. PyQt6 wheels exist for both arm64 and x86_64, but Intel builds must supply their own x86_64 Okapi JRE (or use system Java without a bundled JRE). Build on the target architecture; universal binaries are not supported.
 - **Code signing**: ad-hoc signing needs no certificate; Developer ID signing and notarization are required for clean distribution outside the Mac App Store.
 - **Build venv**: `.venv-build-macos/`, `dist/` and `.toolchain/` are gitignored.

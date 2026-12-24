@@ -22,8 +22,10 @@
 #   6. Packages a .dmg with hdiutil (create-dmg is not required).
 #   7. Smoke-tests the frozen app's headless CLI (--batch --self-test).
 #
-# Requirements: macOS 13+ (Apple Silicon or Intel), Xcode Command Line Tools,
+# Requirements: macOS 13+ on Apple Silicon (arm64), Xcode Command Line Tools,
 # Python 3.11+ (set PYTHON=/path/to/python3.11 to override the default).
+# This script downloads the macOS arm64 Okapi JRE and refuses to run on Intel
+# Macs; see BUILD_MACOS.md for manual JRE options on other architectures.
 #
 # Usage:
 #   ./build_macos_adhoc.sh              # full build + dmg + smoke test
@@ -33,6 +35,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+
+ARCH="$(uname -m)"
+if [ "$ARCH" != "arm64" ]; then
+    echo "ERROR: build_macos_adhoc.sh supports Apple Silicon (arm64) only."
+    echo "  Detected architecture: $ARCH"
+    echo "  This script downloads the macOS arm64 Okapi JRE bundle; it cannot run on Intel."
+    echo "  On Intel, build the Okapi JRE for x86_64 yourself and use the manual steps"
+    echo "  or build_macos_signed.sh (see BUILD_MACOS.md -> 'Okapi sidecar (JAR + JRE)')."
+    exit 1
+fi
 
 # Pick a Python 3.11+ interpreter when available; PYTHON overrides the choice.
 if [ -z "${PYTHON:-}" ]; then
