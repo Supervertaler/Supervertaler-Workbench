@@ -93,6 +93,8 @@ Supervertaler.egg-info/
 .venv-build-full/
 .venv-build-*/
 .venv_smoke/
+# Downloaded toolchain assets (sidecar JAR/JRE, build logs)
+.toolchain/
 
 # Windows artifacts
 nul

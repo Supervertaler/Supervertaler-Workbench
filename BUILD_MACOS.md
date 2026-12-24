@@ -1,230 +1,205 @@
 # Building Supervertaler on macOS
 
-This guide walks you through building Supervertaler as a native macOS `.app` bundle.
+This guide builds Supervertaler Workbench as a native macOS `.app` bundle and a `.dmg` disk image from the current repository.
+
+There are two build paths:
+
+| Path | Script | Signing | Use for |
+| --- | --- | --- | --- |
+| Ad-hoc (no Apple Developer account) | `build_macos_adhoc.sh` | Ad-hoc (`codesign --sign -`) | Local use, testing |
+| Signed and notarized | `build_macos_signed.sh` | Developer ID + Apple notarization | Distribution |
+
+Both scripts use `Supervertaler_macOS.spec` from the repository root and read the version from `[project] version` in `pyproject.toml`.
 
 ## Prerequisites
 
-- **macOS 13 (Ventura)** or later (Apple Silicon or Intel)
-- **Python 3.11+** (via Homebrew or python.org)
-- **Git** (comes with Xcode Command Line Tools)
+- **macOS 13 (Ventura)** or later on **Apple Silicon (arm64)**. `build_macos_adhoc.sh` downloads an arm64 Okapi JRE and stops with an error on Intel Macs. Builds are architecture-specific; there is no universal binary. For Intel builds, build the sidecar JRE for x86_64 yourself (see section 2) or omit the bundled JRE and use system Java.
+- **Python 3.11** (recommended; `pyproject.toml` requires 3.10+)
+- **Git**
 - **Xcode Command Line Tools**: `xcode-select --install`
+- `create-dmg` only for the signed script (`brew install create-dmg`). The ad-hoc script uses the built-in `hdiutil`.
 
-## Step 1: Install Python (if needed)
+Install Python 3.11 if needed:
 
 ```bash
-# Option A: Homebrew (recommended)
 brew install python@3.11
-
-# Option B: python.org universal installer
-# Download from https://www.python.org/downloads/macos/
+python3 --version   # the build scripts default to python3; set PYTHON=/opt/homebrew/bin/python3.11 to pick one explicitly
 ```
 
-Verify:
-```bash
-python3 --version   # Should be 3.11+
-```
-
-## Step 2: Clone the Repository
+## 1. Clone the repository
 
 ```bash
-cd ~/Dev
 git clone https://github.com/Supervertaler/Supervertaler-Workbench.git
-cd Supervertaler
+cd Supervertaler-Workbench
 ```
 
-## Step 3: Create Build Virtual Environment
+`Supervertaler_macOS.spec` is tracked in the repository. You do not need to create it.
+
+## 2. Okapi sidecar (JAR + JRE)
+
+`Supervertaler_macOS.spec` bundles `okapi-sidecar/dist/okapi-sidecar.jar`, and the build copies `okapi-sidecar/dist/jre` into the app after PyInstaller has finished (see step 5.3). Both are large binaries and are not committed to git.
+
+`build_macos_adhoc.sh` downloads them from GitHub release assets into `.toolchain/` and copies them to `okapi-sidecar/dist/`, verifying the SHA-256 of each download:
+
+- `okapi-sidecar-v0.2.0.jar` from release `v1.10.377`
+- `okapi-sidecar-macos-v0.1.6.zip` from release `v1.9.416` (contains the macOS arm64 JRE)
+
+The downloaded JRE bundle is **arm64 only**, so `build_macos_adhoc.sh` is limited to Apple Silicon Macs. On Intel, build the JRE locally with the command below instead.
+
+To build the sidecar yourself instead (needs JDK 17+ and Maven 3.8+):
 
 ```bash
-python3 -m venv .venv-build-macos
-source .venv-build-macos/bin/activate
-pip install --upgrade pip setuptools wheel
+cd okapi-sidecar
+JAVA_HOME=$(/usr/libexec/java_home -v 17) bash build.sh --jlink
+cd ..
 ```
 
-## Step 4: Install Dependencies
+This creates `okapi-sidecar/dist/okapi-sidecar.jar` and `okapi-sidecar/dist/jre`.
+
+If no JRE is bundled, the app still starts, but the Okapi sidecar (DOCX, XLSX, PPTX, HTML, IDML, XLIFF, TMX and PO import/export) needs a system Java (`JAVA_HOME` or `java` on `PATH`).
+
+## 3. Ad-hoc build (no Apple Developer account)
 
 ```bash
-# Install all Supervertaler dependencies
-pip install -e ".[dev]" 2>/dev/null || pip install -e .
-
-# Install PyInstaller for building the .app bundle
-pip install pyinstaller
-
-# Install create-dmg for disk image packaging (optional)
-brew install create-dmg
+./build_macos_adhoc.sh
 ```
 
-### Troubleshooting Dependencies
+Options:
 
-If PyQt6 fails to install on Apple Silicon:
+- `--rebuild` recreates the `.venv-build-macos` virtual environment first.
+- `PYTHON=/opt/homebrew/bin/python3.11 ./build_macos_adhoc.sh` picks the Python used for the build venv.
+
+The script:
+
+1. Ensures the Okapi sidecar JAR and JRE are present (downloads and SHA-256-verifies them if missing).
+2. Creates `.venv-build-macos` and installs `-e .`, `requirements.txt` and PyInstaller.
+3. Runs `pyinstaller Supervertaler_macOS.spec --noconfirm --clean`.
+4. Copies the JRE into `dist/Supervertaler.app/Contents/Resources/okapi-sidecar/jre` (PyInstaller 6.x puts spec `datas` under `Contents/Resources` and creates `Contents/Frameworks/okapi-sidecar` as a symlink to it).
+5. Ad-hoc signs the JRE, `.so`/`.dylib` files, frameworks, `QtWebEngineProcess`, the main executable and the bundle, then verifies the signature.
+6. Creates `dist/Supervertaler-v<version>-macOS.dmg` with `hdiutil` and verifies it.
+7. Runs a headless smoke test (`--batch ... --self-test`).
+
+Outputs:
+
+- `dist/Supervertaler.app`
+- `dist/Supervertaler-v<version>-macOS.dmg`
+
+An ad-hoc signature is not notarized, so Gatekeeper rejects the app on the first launch from Finder. Either right-click the app and choose **Open**, or clear the quarantine flag:
+
 ```bash
-pip install PyQt6 --only-binary :all:
-pip install PyQt6-WebEngine --only-binary :all:
+xattr -cr /Applications/Supervertaler.app
 ```
 
-If `sounddevice` fails (needs PortAudio):
-```bash
-brew install portaudio
-pip install sounddevice
-```
-
-## Step 5: Create the macOS Icon (.icns)
-
-Supervertaler ships with PNG icons but macOS needs `.icns` format:
+To run the freshly built app:
 
 ```bash
-# Create iconset directory
-mkdir -p assets/Supervertaler.iconset
-
-# Copy existing PNGs (resize as needed)
-cp assets/icon_16x16.png  assets/Supervertaler.iconset/icon_16x16.png
-cp assets/icon_32x32.png  assets/Supervertaler.iconset/icon_16x16@2x.png
-cp assets/icon_32x32.png  assets/Supervertaler.iconset/icon_32x32.png
-cp assets/icon_64.png     assets/Supervertaler.iconset/icon_32x32@2x.png
-cp assets/icon_128.png    assets/Supervertaler.iconset/icon_128x128.png
-cp assets/icon_256.png    assets/Supervertaler.iconset/icon_128x128@2x.png
-cp assets/icon_256.png    assets/Supervertaler.iconset/icon_256x256.png
-
-# Generate 512px versions from 256px (or use the SVG)
-sips -z 512 512 assets/icon_256.png --out assets/Supervertaler.iconset/icon_256x256@2x.png
-sips -z 512 512 assets/icon_256.png --out assets/Supervertaler.iconset/icon_512x512.png
-sips -z 1024 1024 assets/icon_256.png --out assets/Supervertaler.iconset/icon_512x512@2x.png
-
-# Convert to .icns
-iconutil -c icns assets/Supervertaler.iconset -o assets/icon.icns
-```
-
-## Step 6: Create the macOS PyInstaller Spec File
-
-Create `Supervertaler_macOS.spec`:
-
-```bash
-cat > Supervertaler_macOS.spec << 'SPECEOF'
-# -*- mode: python ; coding: utf-8 -*-
-
-import sys
-import os
-
-a = Analysis(
-    ['Supervertaler.py'],
-    pathex=[],
-    binaries=[],
-    datas=[
-        ('docs', 'docs'),
-        ('modules', 'modules'),
-        ('assets', 'assets'),
-        ('README.md', '.'),
-        ('CHANGELOG.md', '.'),
-        ('FAQ.md', '.'),
-    ],
-    hiddenimports=[
-        'PyQt6.QtCore',
-        'PyQt6.QtGui',
-        'PyQt6.QtWidgets',
-        'PyQt6.QtWebEngineWidgets',
-        'PyQt6.QtWebEngineCore',
-        'pynput.keyboard._darwin',
-        'pynput.mouse._darwin',
-    ],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[
-        'PyQt5',
-        'tkinter',
-        # CUDA/GPU - not needed
-        'torch.cuda', 'torch.distributed', 'torch._C._cuda',
-        'torch.backends.cuda', 'torch.backends.cudnn', 'triton',
-        # Heavy ML backends
-        'tensorflow', 'tensorboard', 'keras',
-        # Jupyter
-        'notebook', 'jupyter', 'IPython',
-        # Testing/dev
-        'pytest', 'unittest', 'black', 'isort', 'mypy',
-        # Windows-only packages
-        'keyboard', 'ahk', 'pyautogui',
-    ],
-    noarchive=False,
-    optimize=0,
-)
-
-pyz = PYZ(a.pure)
-
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name='Supervertaler',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,  # UPX not recommended on macOS
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon='assets/icon.icns',
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name='Supervertaler',
-)
-
-app = BUNDLE(
-    coll,
-    name='Supervertaler.app',
-    icon='assets/icon.icns',
-    bundle_identifier='com.michaelbeijer.supervertaler',
-    info_plist={
-        'CFBundleName': 'Supervertaler',
-        'CFBundleDisplayName': 'Supervertaler',
-        'CFBundleVersion': '1.9.254',
-        'CFBundleShortVersionString': '1.9.254',
-        'NSHighResolutionCapable': True,
-        'NSMicrophoneUsageDescription': 'Supervertaler uses the microphone for voice dictation.',
-        'NSAppleEventsUsageDescription': 'Supervertaler uses AppleScript to send keystrokes for global hotkeys.',
-        'LSMinimumSystemVersion': '13.0',
-        'CFBundleDocumentTypes': [],
-        'NSRequiresAquaSystemAppearance': False,  # Supports dark mode
-    },
-)
-SPECEOF
-```
-
-## Step 7: Build the App
-
-```bash
-# Make sure the build venv is active
-source .venv-build-macos/bin/activate
-
-# Build
-pyinstaller Supervertaler_macOS.spec --noconfirm --clean
-
-# The app will be at: dist/Supervertaler.app
-```
-
-## Step 8: Test the App
-
-```bash
-# Run it directly
 open dist/Supervertaler.app
-
-# Or run from terminal to see console output (useful for debugging)
-dist/Supervertaler.app/Contents/MacOS/Supervertaler
 ```
 
-## Step 9: Create a DMG (Optional)
+## 4. Signed and notarized build (distribution)
+
+Requirements:
+
+- Apple Developer Program membership
+- A **Developer ID Application** certificate in the Keychain (`security find-identity -v -p codesigning`)
+- A `notarytool` keychain profile:
+
+  ```bash
+  xcrun notarytool store-credentials "supervertaler-notarize" \
+      --apple-id "you@example.com" \
+      --team-id "YOURTEAMID" \
+      --password "xxxx-xxxx-xxxx-xxxx"
+  ```
+
+- `codesign.env` created from the example and filled in (`CODESIGN_IDENTITY`, `NOTARIZE_PROFILE`, `TEAM_ID`):
+
+  ```bash
+  cp codesign.env.example codesign.env
+  ```
+
+- `create-dmg` (`brew install create-dmg`)
+
+Build:
 
 ```bash
-# Using create-dmg (brew install create-dmg)
+./build_macos_signed.sh                  # build, sign, DMG, notarize, staple
+./build_macos_signed.sh --skip-notarize  # build and sign only
+./build_macos_signed.sh --upload         # also upload the DMG to the latest release
+./build_macos_signed.sh --upload v1.10.383
+./build_macos_signed.sh --clean          # recreate the build venv
+```
+
+The script builds `dist/Supervertaler.app`, signs every nested component with the Developer ID identity and hardened runtime using `Supervertaler.entitlements` and `Supervertaler_webengine_helper.entitlements`, creates `dist/Supervertaler-v<version>-macOS.dmg`, notarizes it with Apple and staples the ticket.
+
+## 5. Manual build steps
+
+These are the steps both scripts perform, if you prefer to run them by hand.
+
+### 5.1 Build virtual environment
+
+```bash
+/opt/homebrew/bin/python3.11 -m venv .venv-build-macos
+source .venv-build-macos/bin/activate
+
+# If your shell exports PYTHONPATH for another Python installation, clear it:
+# pip then skips installing packages that it thinks are already available.
+unset PYTHONPATH
+
+pip install --upgrade pip setuptools wheel pyinstaller
+pip install -e .
+pip install -r requirements.txt   # adds macOS-only deps such as pyobjc-framework-Cocoa
+```
+
+`build-constraints.txt` contains exact versions for the Windows build (it includes Windows-only packages), so do not use it on macOS.
+
+### 5.2 Build the app
+
+```bash
+pyinstaller Supervertaler_macOS.spec --noconfirm --clean
+```
+
+### 5.3 Copy the bundled JRE
+
+The JRE must be copied after PyInstaller, not listed in the spec's `datas`: PyInstaller's macOS binary relocation extracts `libjli.dylib` from the JRE tree and rewrites its load commands, which makes the JVM crash at startup.
+
+```bash
+cp -R okapi-sidecar/dist/jre dist/Supervertaler.app/Contents/Resources/okapi-sidecar/jre
+```
+
+### 5.4 Ad-hoc sign
+
+```bash
+codesign --force --sign - --deep dist/Supervertaler.app
+codesign --verify --deep --strict --verbose=2 dist/Supervertaler.app
+xattr -cr dist/Supervertaler.app 2>/dev/null || true
+```
+
+`xattr -cr` may print "Permission denied" for read-only files inside the JRE; that is harmless.
+
+### 5.5 Create the DMG
+
+```bash
+VERSION=$(awk '
+    /^\[/  { in_project = ($0 == "[project]") }
+    in_project && /^[[:space:]]*version[[:space:]]*=/ {
+        gsub(/.*=[[:space:]]*"|".*/, "")
+        print
+        exit
+    }
+' pyproject.toml)
+
+STAGE=$(mktemp -d)
+cp -R dist/Supervertaler.app "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "Supervertaler" -srcfolder "$STAGE" -ov -format UDZO \
+    "dist/Supervertaler-v${VERSION}-macOS.dmg"
+rm -rf "$STAGE"
+hdiutil verify "dist/Supervertaler-v${VERSION}-macOS.dmg"
+```
+
+If you have `create-dmg`, you can use it instead:
+
+```bash
 create-dmg \
     --volname "Supervertaler" \
     --volicon "assets/icon.icns" \
@@ -234,107 +209,70 @@ create-dmg \
     --icon "Supervertaler.app" 150 190 \
     --hide-extension "Supervertaler.app" \
     --app-drop-link 450 190 \
-    "dist/Supervertaler-1.9.254-macOS.dmg" \
+    "dist/Supervertaler-v${VERSION}-macOS.dmg" \
     "dist/Supervertaler.app"
 ```
 
-## Step 9b: Ad-hoc Code Sign (Recommended)
+## 6. Test the app
 
-Ad-hoc signing is **free** (no Apple Developer account needed) and helps macOS
-treat the app as a legitimate application rather than an untrusted download:
-
-
-
-This makes the app much more likely to launch correctly when double-clicked from
-Finder, especially on macOS 15+ (Sequoia) which has stricter Gatekeeper policies.
-
-**Note:** Users who download the DMG will still need to run
- to clear the quarantine flag,
-unless you have a paid Apple Developer certificate for proper notarization.
-
-## Step 10: Grant Permissions
-
-On first launch, macOS will ask for several permissions:
-
-1. **Accessibility** (System Settings → Privacy & Security → Accessibility)
-   - Required for global hotkeys (⌃⌘L Superlookup, ⌃⌘M QuickTrans)
-
-2. **Microphone** (automatic prompt)
-   - Required for voice commands
-
-3. **Gatekeeper** (first launch of unsigned app)
-   - Right-click → Open → "Open Anyway" on first launch
-   - Or: `xattr -cr dist/Supervertaler.app` to clear quarantine flag
-
-## Quick Build Script
-
-For convenience, here's a one-shot build script. Save as `build_macos.sh`:
+Run from terminal to see console output:
 
 ```bash
-#!/bin/bash
-set -e
-
-echo "=== Supervertaler macOS Build ==="
-
-# Activate or create venv
-if [ ! -d ".venv-build-macos" ]; then
-    echo "Creating build venv..."
-    python3 -m venv .venv-build-macos
-fi
-source .venv-build-macos/bin/activate
-
-echo "Installing dependencies..."
-pip install --upgrade pip setuptools wheel pyinstaller -q
-pip install -e . -q
-
-# Generate .icns if missing
-if [ ! -f "assets/icon.icns" ]; then
-    echo "Generating macOS icon..."
-    mkdir -p assets/Supervertaler.iconset
-    cp assets/icon_16x16.png  assets/Supervertaler.iconset/icon_16x16.png
-    cp assets/icon_32x32.png  assets/Supervertaler.iconset/icon_16x16@2x.png
-    cp assets/icon_32x32.png  assets/Supervertaler.iconset/icon_32x32.png
-    cp assets/icon_64.png     assets/Supervertaler.iconset/icon_32x32@2x.png
-    cp assets/icon_128.png    assets/Supervertaler.iconset/icon_128x128.png
-    cp assets/icon_256.png    assets/Supervertaler.iconset/icon_128x128@2x.png
-    cp assets/icon_256.png    assets/Supervertaler.iconset/icon_256x256.png
-    sips -z 512 512 assets/icon_256.png --out assets/Supervertaler.iconset/icon_256x256@2x.png 2>/dev/null
-    sips -z 512 512 assets/icon_256.png --out assets/Supervertaler.iconset/icon_512x512.png 2>/dev/null
-    sips -z 1024 1024 assets/icon_256.png --out assets/Supervertaler.iconset/icon_512x512@2x.png 2>/dev/null
-    iconutil -c icns assets/Supervertaler.iconset -o assets/icon.icns
-    rm -rf assets/Supervertaler.iconset
-    echo "Icon created: assets/icon.icns"
-fi
-
-echo "Building .app bundle..."
-pyinstaller Supervertaler_macOS.spec --noconfirm --clean
-
-echo ""
-echo "=== Build Complete ==="
-echo "App: dist/Supervertaler.app"
-echo ""
-echo "To run:  open dist/Supervertaler.app"
-echo "To test: dist/Supervertaler.app/Contents/MacOS/Supervertaler"
+dist/Supervertaler.app/Contents/MacOS/Supervertaler
 ```
 
-Make it executable: `chmod +x build_macos.sh`
-
-## Running from Source (Development)
-
-If you just want to run Supervertaler from source without building:
+Headless check (no GUI window). Create a job file and run the batch mode:
 
 ```bash
-cd ~/Dev/Supervertaler
-python3 -m venv .venv
+cat > /tmp/job.json <<'JSON'
+{"segments": [{"id": 1, "source": "Hello world."}, {"id": 2, "source": "Second segment."}], "sourceLang": "en", "targetLang": "nl"}
+JSON
+
+dist/Supervertaler.app/Contents/MacOS/Supervertaler \
+    --batch /tmp/job.json --out /tmp/out.tmx --self-test
+```
+
+Segment ids must be numbers (`"id": 1`); the response parser keys results by integer id.
+
+The first launch writes `~/Desktop/supervertaler_crash.log`. Application data goes to `~/Supervertaler/`, with the data path pointer in `~/Library/Application Support/Supervertaler/config.json`.
+
+## 7. Permissions
+
+On first launch macOS asks for:
+
+1. **Accessibility** (System Settings -> Privacy & Security -> Accessibility): global hotkeys (Ctrl+Alt+L Superlookup, Ctrl+Alt+Q QuickTrans, Ctrl+Alt+O).
+2. **Microphone**: voice commands.
+3. **Gatekeeper** for an ad-hoc/unsigned app: right-click -> Open, or `xattr -cr Supervertaler.app`.
+
+## 8. Running from source (development)
+
+```bash
+git clone https://github.com/Supervertaler/Supervertaler-Workbench.git
+cd Supervertaler-Workbench
+/opt/homebrew/bin/python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -e .
-python3 Supervertaler.py
+pip install -r requirements.txt
+python Supervertaler.py
 ```
 
-## Notes
+## 9. Troubleshooting
 
-- **Apple Silicon**: PyQt6 wheels are available for arm64. The build will be native.
-- **Intel Macs**: Everything works identically, just slower builds.
-- **Code signing**: For distribution, you'll need an Apple Developer certificate. Without it, users need to right-click → Open on first launch.
-- **Notarization**: Required for distribution outside the Mac App Store. Needs `codesign` + `xcrun notarytool`.
-- **Universal binary**: Not currently supported. Build on the target architecture.
+- **PyQt6 fails to install on Apple Silicon**:
+
+  ```bash
+  pip install PyQt6 PyQt6-WebEngine --only-binary :all:
+  ```
+
+- **`vosk` version**: `vosk` 0.3.45 has no macOS wheel. `vosk>=0.3.44` resolves to 0.3.44 on macOS, which is the expected version.
+- **`sounddevice` fails**: recent wheels include PortAudio. If not, run `brew install portaudio` and retry.
+- **`pip install -e .` skips packages / `requests` missing**: an external `PYTHONPATH` is shadowing the venv. Run `unset PYTHONPATH` and reinstall.
+- **App crashes when launched from Finder**: check `~/Desktop/supervertaler_crash.log` and run the binary from Terminal to see the traceback.
+- **Okapi sidecar unavailable**: check `okapi-sidecar/dist/okapi-sidecar.jar` and `okapi-sidecar/dist/jre/bin/java`; see section 2.
+- **`codesign` fails with "code object is not signed at all"**: sign nested components inside out (the signed script does this; for a quick ad-hoc fix run `codesign --force --sign - --deep dist/Supervertaler.app`).
+
+## 10. Notes
+
+- **Apple Silicon / Intel**: `build_macos_adhoc.sh` and its downloaded JRE bundle are Apple Silicon (arm64) only. PyQt6 wheels exist for both arm64 and x86_64, but Intel builds must supply their own x86_64 Okapi JRE (or use system Java without a bundled JRE). Build on the target architecture; universal binaries are not supported.
+- **Code signing**: ad-hoc signing needs no certificate; Developer ID signing and notarization are required for clean distribution outside the Mac App Store.
+- **Build venv**: `.venv-build-macos/`, `dist/` and `.toolchain/` are gitignored.
