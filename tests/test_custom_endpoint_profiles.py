@@ -24,7 +24,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import (QApplication, QComboBox, QInputDialog, QLineEdit, QMainWindow,
-                             QMessageBox, QPushButton)
+                             QMessageBox, QPushButton, QSpinBox)
 
 from modules import api_key_store as store
 from test_api_key_store import WINDOWS, locked_map, scratch  # noqa: F401
@@ -93,25 +93,29 @@ class Page:
         self.endpoint = fields["https://api.example.com/v1"]
         self.model = fields["e.g. qwen-plus, ep-xxxxx, deepseek-chat"]
         self.key = fields["API key for this endpoint (leave empty if it needs none)"]
-        for w in (self.add, self.remove, self.combo, self.endpoint, self.model, self.key):
+        self.max_tokens = self.tab.findChild(QSpinBox, "custom_max_tokens_input")
+        assert self.max_tokens is not None
+        for w in (self.add, self.remove, self.combo, self.endpoint, self.model, self.key, self.max_tokens):
             w.setEnabled(True)          # enabled only while Custom is the chosen provider
 
     def add_profile(self, monkeypatch, name):
         monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (name, True)))
         self.add.click()
 
-    def fill(self, endpoint, model, key):
+    def fill(self, endpoint, model, key, max_tokens=None):
         # As typed: each field reports editingFinished when the user leaves it.
         for field, text in ((self.endpoint, endpoint), (self.model, model), (self.key, key)):
             field.setText(text)
             field.editingFinished.emit()
+        if max_tokens is not None:
+            self.max_tokens.setValue(max_tokens)
 
     def show(self, name):
         self.combo.setCurrentIndex(self.combo.findText(name))
 
 
-A = {"name": "A", "endpoint": "https://a.example/v1", "model": "a-model", "api_key": "key-a"}
-B = {"name": "B", "endpoint": "https://b.example/v1", "model": "b-model", "api_key": "key-b"}
+A = {"name": "A", "endpoint": "https://a.example/v1", "model": "a-model", "api_key": "key-a", "max_tokens": 8192}
+B = {"name": "B", "endpoint": "https://b.example/v1", "model": "b-model", "api_key": "key-b", "max_tokens": 8192}
 
 
 def test_profiles_added_on_the_page_are_saved(window, monkeypatch):
@@ -123,8 +127,8 @@ def test_profiles_added_on_the_page_are_saved(window, monkeypatch):
     page.save.click()
     profiles, active = saved(window)
     assert profiles == [
-        {"name": "Volcengine", "endpoint": "https://v.example/v1", "model": "doubao", "api_key": "key-v"},
-        {"name": "Qwen", "endpoint": "https://q.example/v1", "model": "qwen-plus", "api_key": "key-q"},
+        {"name": "Volcengine", "endpoint": "https://v.example/v1", "model": "doubao", "api_key": "key-v", "max_tokens": 8192},
+        {"name": "Qwen", "endpoint": "https://q.example/v1", "model": "qwen-plus", "api_key": "key-q", "max_tokens": 8192},
     ]
     assert active == "Qwen"
 
@@ -165,7 +169,7 @@ def test_an_edit_to_a_profile_not_shown_at_save_is_kept(window):
     page.show("B")
     page.save.click()
     profiles, active = saved(window)
-    assert profiles[0] == {"name": "A", "endpoint": "https://a2.example/v1", "model": "a-model-2", "api_key": "key-a2"}
+    assert profiles[0] == {"name": "A", "endpoint": "https://a2.example/v1", "model": "a-model-2", "api_key": "key-a2", "max_tokens": 8192}
     assert profiles[1] == B and active == "B"
 
 
@@ -176,7 +180,44 @@ def test_saved_profiles_are_shown_when_the_page_opens_again(window, monkeypatch)
     page.save.click()
     again = Page(window)
     assert [again.combo.itemText(i) for i in range(again.combo.count())] == ["Volcengine"]
-    assert (again.endpoint.text(), again.model.text(), again.key.text()) == ("https://v.example/v1", "doubao", "key-v")
+    assert (again.endpoint.text(), again.model.text(), again.key.text(), again.max_tokens.value()) == (
+        "https://v.example/v1", "doubao", "key-v", 8192)
+
+
+def test_max_tokens_is_saved_per_profile(window, monkeypatch):
+    page = Page(window)
+    page.add_profile(monkeypatch, "A")
+    page.fill("https://a.example/v1", "a-model", "key-a", max_tokens=4096)
+    page.add_profile(monkeypatch, "B")
+    page.fill("https://b.example/v1", "b-model", "key-b", max_tokens=2048)
+    page.save.click()
+    profiles, active = saved(window)
+    assert profiles[0]["max_tokens"] == 4096
+    assert profiles[1]["max_tokens"] == 2048
+    again = Page(window)
+    again.show("A")
+    assert again.max_tokens.value() == 4096
+    again.show("B")
+    assert again.max_tokens.value() == 2048
+
+
+def test_profile_without_max_tokens_shows_default(window):
+    old = {"name": "Old", "endpoint": "https://o.example/v1", "model": "m", "api_key": "k"}
+    write_profiles(window, [old], "Old")
+    page = Page(window)
+    assert page.max_tokens.value() == 8192
+
+
+def test_saved_max_tokens_is_used_by_llm_client(window, monkeypatch):
+    page = Page(window)
+    page.add_profile(monkeypatch, "Local")
+    page.fill("http://127.0.0.1:4000/v1", "gemma-translate", "", max_tokens=4096)
+    page.save.click()
+    from modules.llm_clients import LLMClient, _custom_max_tokens_cache
+    _custom_max_tokens_cache.clear()
+    client = LLMClient(api_key="x", provider="custom_openai",
+                        model="gemma-translate", base_url="http://127.0.0.1:4000/v1")
+    assert client.max_tokens == 4096
 
 
 @pytest.mark.parametrize("answer", [("", True), ("New", False), ("A", True)], ids=["empty", "cancelled", "duplicate"])

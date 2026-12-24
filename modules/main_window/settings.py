@@ -679,19 +679,49 @@ class SettingsMixin:
         custom_key_row.addWidget(custom_key_toggle)
         model_layout.addLayout(custom_key_row)
 
+        from modules.llm_clients import DEFAULT_CUSTOM_OPENAI_MAX_TOKENS
+
+        custom_max_tokens_label = QLabel(self.tr("Max output tokens:"))
+        custom_max_tokens_label.setStyleSheet("font-size: 9pt; margin-top: 2px;")
+        model_layout.addWidget(custom_max_tokens_label)
+
+        custom_max_tokens_input = QSpinBox()
+        custom_max_tokens_input.setObjectName("custom_max_tokens_input")
+        custom_max_tokens_input.setRange(1, 1000000)
+        custom_max_tokens_input.setSingleStep(256)
+        custom_max_tokens_input.setValue(DEFAULT_CUSTOM_OPENAI_MAX_TOKENS)
+        custom_max_tokens_input.setToolTip(self.tr(
+            "Maximum number of tokens the model may generate in one response.\n"
+            "Default: 8192. Many OpenAI-compatible servers accept at most 8192; "
+            "lower it if the endpoint returns HTTP 400 "
+            "'max_tokens must be in the range 1-8192'."
+        ))
+        custom_max_tokens_input.setEnabled(custom_radio.isChecked())
+        model_layout.addWidget(custom_max_tokens_input)
+
         # Populate fields from active profile
+        def _profile_max_tokens(p):
+            raw = p.get('max_tokens', DEFAULT_CUSTOM_OPENAI_MAX_TOKENS)
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = DEFAULT_CUSTOM_OPENAI_MAX_TOKENS
+            return value if value > 0 else DEFAULT_CUSTOM_OPENAI_MAX_TOKENS
+
         def _populate_profile_fields(index):
-            """Populate endpoint/model/key fields from the selected profile."""
+            """Populate endpoint/model/key/max-tokens fields from the selected profile."""
             _profiles = settings.get('custom_openai_profiles', [])
             if 0 <= index < len(_profiles):
                 p = _profiles[index]
                 custom_endpoint_input.setText(p.get('endpoint', ''))
                 custom_model_input.setText(p.get('model', ''))
                 custom_key_input.setText(p.get('api_key', ''))
+                custom_max_tokens_input.setValue(_profile_max_tokens(p))
             else:
                 custom_endpoint_input.clear()
                 custom_model_input.clear()
                 custom_key_input.clear()
+                custom_max_tokens_input.setValue(DEFAULT_CUSTOM_OPENAI_MAX_TOKENS)
 
         # Initial population
         if custom_profile_combo.count() > 0:
@@ -708,10 +738,12 @@ class SettingsMixin:
                 _profiles[idx]['endpoint'] = custom_endpoint_input.text().strip()
                 _profiles[idx]['model'] = custom_model_input.text().strip()
                 _profiles[idx]['api_key'] = custom_key_input.text().strip()
+                _profiles[idx]['max_tokens'] = int(custom_max_tokens_input.value())
 
         custom_endpoint_input.editingFinished.connect(_sync_fields_to_profile)
         custom_model_input.editingFinished.connect(_sync_fields_to_profile)
         custom_key_input.editingFinished.connect(_sync_fields_to_profile)
+        custom_max_tokens_input.valueChanged.connect(lambda _value: _sync_fields_to_profile())
 
         # Add profile handler
         def _add_custom_profile():
@@ -728,7 +760,8 @@ class SettingsMixin:
                     from PyQt6.QtWidgets import QMessageBox
                     QMessageBox.warning(self, "Duplicate Name", f"A profile named '{name}' already exists.")
                     return
-                new_profile = {'name': name, 'endpoint': '', 'model': '', 'api_key': ''}
+                new_profile = {'name': name, 'endpoint': '', 'model': '', 'api_key': '',
+                               'max_tokens': DEFAULT_CUSTOM_OPENAI_MAX_TOKENS}
                 _profiles.append(new_profile)
                 settings['custom_openai_profiles'] = _profiles
                 custom_profile_combo.addItem(name)
@@ -833,6 +866,7 @@ class SettingsMixin:
             custom_endpoint_input.setEnabled(_custom_enabled)
             custom_model_input.setEnabled(_custom_enabled)
             custom_key_input.setEnabled(_custom_enabled)
+            custom_max_tokens_input.setEnabled(_custom_enabled)
         
         # Handler to show setup dialog when Ollama is selected but not running
         def on_ollama_selected(checked):
@@ -1387,6 +1421,7 @@ class SettingsMixin:
             custom_radio=custom_radio, custom_endpoint_input=custom_endpoint_input,
             custom_model_input=custom_model_input, custom_enable_cb=custom_enable_cb,
             custom_profile_combo=custom_profile_combo, custom_key_input=custom_key_input,
+            custom_max_tokens_input=custom_max_tokens_input,
             custom_profiles=settings.get('custom_openai_profiles', []),
             mistral_radio=mistral_radio, mistral_combo=mistral_combo,
             mistral_enable_cb=mistral_enable_cb,
@@ -4598,6 +4633,7 @@ class SettingsMixin:
                                    custom_radio=None, custom_endpoint_input=None,
                                    custom_model_input=None, custom_enable_cb=None,
                                    custom_profile_combo=None, custom_key_input=None,
+                                   custom_max_tokens_input=None,
                                    mistral_radio=None, mistral_combo=None,
                                    mistral_enable_cb=None,
                                    deepseek_radio=None, deepseek_combo=None,
@@ -4650,6 +4686,8 @@ class SettingsMixin:
                 profiles[idx]['endpoint'] = custom_endpoint_input.text().strip() if custom_endpoint_input else ''
                 profiles[idx]['model'] = custom_model_input.text().strip() if custom_model_input else ''
                 profiles[idx]['api_key'] = custom_key_input.text().strip() if custom_key_input else ''
+                if custom_max_tokens_input is not None:
+                    profiles[idx]['max_tokens'] = int(custom_max_tokens_input.value())
             active_profile_name = custom_profile_combo.currentText()
 
         # For legacy compat, also store flat fields from active profile
