@@ -2330,12 +2330,90 @@ class WindowShellMixin:
         self.update_grid_delegate()
 
     def _cleanup_web_views(self):
-        """Clean up WebEngine views - DISABLED to prevent crash"""
-        # WebEngine cleanup has been disabled because it was causing Python crashes
-        # on program exit. Qt will handle WebEngine cleanup automatically, though
-        # you may see a "Release of profile requested" warning which is harmless.
-        print("[WebEngine Cleanup] Skipping manual cleanup - letting Qt handle it")
-        pass
+        """Clean up all WebEngine views before Qt's automatic destruction.
+        
+        This prevents the hang on exit caused by WebEngine process not responding
+        to IPC shutdown messages. We clean up views/pages first, then let the
+        shared profiles be cleaned up via aboutToQuit handlers.
+        """
+        try:
+            from PyQt6.QtWidgets import QApplication
+            from PyQt6.QtCore import QUrl
+            import time
+            
+            print("[WebEngine Cleanup] Starting manual cleanup...")
+            
+            # 1. Clean up SuperBrowser if open
+            if hasattr(self, '_superbrowser_window') and self._superbrowser_window:
+                try:
+                    from modules.superbrowser import SuperbrowserWidget
+                    # Find the SuperbrowserWidget child of the window
+                    browser_widget = self._superbrowser_window.findChild(SuperbrowserWidget)
+                    if browser_widget and hasattr(browser_widget, 'cleanup'):
+                        browser_widget.cleanup()
+                        print("[WebEngine Cleanup] SuperBrowser cleanup called")
+                    else:
+                        # Fallback: find any widget and clean up web views inside the window
+                        from PyQt6.QtWebEngineWidgets import QWebEngineView
+                        all_views = self._superbrowser_window.findChildren(QWebEngineView)
+                        print(f"[WebEngine Cleanup] SuperBrowser fallback: found {len(all_views)} views")
+                        for v in all_views:
+                            try:
+                                v.stop()
+                                v.setPage(None)
+                                v.setUrl(QUrl('about:blank'))
+                                v.deleteLater()
+                            except Exception:
+                                pass
+                        QApplication.processEvents()
+                except Exception as e:
+                    print(f"[WebEngine Cleanup] SuperBrowser cleanup error: {e}")
+            
+            # 2. Clean up SuperlookupTab web views
+            if hasattr(self, 'lookup_tab') and hasattr(self.lookup_tab, '_cleanup_web_views'):
+                try:
+                    self.lookup_tab._cleanup_web_views()
+                    print("[WebEngine Cleanup] SuperlookupTab cleanup called")
+                except Exception as e:
+                    print(f"[WebEngine Cleanup] SuperlookupTab cleanup error: {e}")
+            
+            # 3. Find and clean up any remaining QWebEngineView widgets
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+            all_web_views = self.findChildren(QWebEngineView)
+            print(f"[WebEngine Cleanup] Found {len(all_web_views)} QWebEngineView widgets")
+            
+            for idx, web_view in enumerate(all_web_views):
+                try:
+                    print(f"[WebEngine Cleanup] Cleaning view {idx + 1}/{len(all_web_views)}")
+                    web_view.stop()
+                    page = web_view.page()
+                    if page:
+                        web_view.setPage(None)
+                    web_view.setUrl(QUrl('about:blank'))
+                    web_view.deleteLater()
+                    QApplication.processEvents()
+                except Exception as e:
+                    print(f"[WebEngine Cleanup] Error cleaning view {idx}: {e}")
+            
+            # 4. Process events multiple times with delays to allow IPC to complete
+            print("[WebEngine Cleanup] Processing events...")
+            for i in range(15):
+                QApplication.processEvents()
+                if i % 3 == 0:
+                    time.sleep(0.05)
+            
+            # 5. Final wait for WebEngine cleanup
+            print("[WebEngine Cleanup] Waiting for WebEngine cleanup...")
+            time.sleep(0.5)
+            
+            # 6. Final event processing
+            print("[WebEngine Cleanup] Final event processing...")
+            for _ in range(5):
+                QApplication.processEvents()
+            
+            print("[WebEngine Cleanup] Cleanup complete")
+        except Exception as e:
+            print(f"[WebEngine Cleanup] Error: {e}")
 
     def _close_detached_log_windows(self):
         """Close all detached log windows when main window closes"""
