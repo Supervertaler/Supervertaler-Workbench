@@ -73,6 +73,60 @@ from pathlib import Path
 _APP_DIR = Path(os.path.abspath(__file__)).parent.parent
 
 
+# Module-level shared profile for Superlookup WebEngine views
+_shared_superlookup_profile: "QWebEngineProfile | None" = None
+
+
+def get_shared_superlookup_profile(parent=None, user_data_path=None) -> "QWebEngineProfile":
+    """Get or create the single shared QWebEngineProfile for Superlookup."""
+    global _shared_superlookup_profile
+    if _shared_superlookup_profile is None:
+        try:
+            from PyQt6.QtCore import QCoreApplication
+            from PyQt6.QtWebEngineCore import QWebEngineProfile
+            _shared_superlookup_profile = QWebEngineProfile("SuperlookupShared", parent)
+            
+            # Set persistent storage path
+            if user_data_path:
+                storage_path = os.path.join(str(user_data_path), "workbench", "web_cache")
+            else:
+                storage_path = os.path.join(str(_APP_DIR), "user_data", "workbench", "web_cache")
+            os.makedirs(storage_path, exist_ok=True)
+            
+            _shared_superlookup_profile.setPersistentStoragePath(storage_path)
+            _shared_superlookup_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+            print(f"[Superlookup] Shared QWebEngineProfile created with persistent storage at {storage_path}")
+            
+            # Register cleanup on application quit (unconditional)
+            if parent is not None:
+                app = QCoreApplication.instance()
+                if app:
+                    try:
+                        app.aboutToQuit.disconnect(_cleanup_shared_superlookup_profile)
+                    except TypeError:
+                        pass
+                    app.aboutToQuit.connect(_cleanup_shared_superlookup_profile)
+        except ImportError:
+            # WebEngine not available
+            _shared_superlookup_profile = None
+    
+    return _shared_superlookup_profile
+
+
+def _cleanup_shared_superlookup_profile():
+    """Clean up the shared Superlookup profile on application quit."""
+    global _shared_superlookup_profile
+    if _shared_superlookup_profile is not None:
+        try:
+            _shared_superlookup_profile.clearHttpCache()
+            _shared_superlookup_profile.clearAllVisitedLinks()
+            _shared_superlookup_profile.deleteLater()
+            print("[Superlookup] Shared profile cleaned up")
+        except Exception:
+            pass
+        _shared_superlookup_profile = None
+
+
 # Global variables to track hotkey processes for atexit cleanup
 _ahk_process = None
 
@@ -1189,21 +1243,20 @@ class SuperlookupTab(QWidget):
             self.QWebEngineProfile = QWebEngineProfile
             self.web_engine_available = True
             
-            # Create persistent profile for login/cookie storage
-            if self.user_data_path:
-                storage_path = os.path.join(str(self.user_data_path), 'workbench', 'web_cache')
+            # Use SHARED persistent profile for all Superlookup WebEngine views
+            self.web_profile = get_shared_superlookup_profile(self, self.user_data_path)
+            if self.web_profile is not None:
+                storage_path = self.web_profile.persistentStoragePath()
+                print(f"[Superlookup] QWebEngineView available - embedded browser enabled with shared persistent storage at {storage_path}")
             else:
-                # Fallback to script directory if user_data_path not provided
-                storage_path = os.path.join(str(_APP_DIR), 'user_data', 'workbench', 'web_cache')
-            os.makedirs(storage_path, exist_ok=True)
-            self.web_profile = QWebEngineProfile("SuperlookupProfile", self)
-            self.web_profile.setPersistentStoragePath(storage_path)
-            self.web_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-            print(f"[Superlookup] QWebEngineView available - embedded browser enabled with persistent storage at {storage_path}")
+                print("[Superlookup] QWebEngineView not available - external browser only")
+                self.QWebEngineView = None
+                self.QWebEngineProfile = None
         except ImportError:
             print("[Superlookup] QWebEngineView not available - external browser only")
             self.QWebEngineView = None
             self.QWebEngineProfile = None
+            self.web_engine_available = False
         
         # Setting for browser mode (embedded vs external)
         self.web_browser_mode = 'embedded' if self.web_engine_available else 'external'
@@ -5397,6 +5450,57 @@ class SuperlookupTab(QWidget):
     # unreachable. The right-click QuickLauncher menu inside the
     # editor (which surfaces the same prompts) remains, served by
     # run_grid_quicklauncher_prompt on the main window.
+
+    def _cleanup_web_views(self):
+        """Clean up all WebEngine views before application shutdown.
+        
+        Stops all page loading, navigates to about:blank, and schedules
+        deletion of views to prevent the WebEngine IPC hang on exit.
+        """
+        try:
+            from PyQt6.QtWidgets import QApplication
+            from PyQt6.QtCore import QUrl
+            import time
+            
+            print("[Superlookup] Cleaning up WebEngine views...")
+            
+            # Find all web views within this tab and its children
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+            views = self.findChildren(QWebEngineView)
+            print(f"[Superlookup] Found {len(views)} QWebEngineView widgets")
+            
+            for idx, web_view in enumerate(views):
+                try:
+                    web_view.stop()
+                    page = web_view.page()
+                    if page:
+                        web_view.setPage(None)
+                    web_view.setUrl(QUrl('about:blank'))
+                    web_view.deleteLater()
+                except Exception as e:
+                    print(f"[Superlookup] Error cleaning view {idx}: {e}")
+            
+            # Navigate each tracked web view to blank (those stored in dicts/lists)
+            if hasattr(self, 'web_views'):
+                for key, view in list(self.web_views.items()):
+                    try:
+                        if view is not None:
+                            view.stop()
+                            view.setUrl(QUrl('about:blank'))
+                            view.deleteLater()
+                    except Exception:
+                        pass
+                self.web_views.clear()
+            
+            # Process events to let IPC complete
+            app = QApplication.instance()
+            if app:
+                for _ in range(10):
+                    app.processEvents()
+            
+            print("[Superlookup] WebEngine cleanup done")
+        except Exception as e:
+            print(f"[Superlookup] Cleanup error: {e}")
 
     def set_compact_mode(self, compact=True):
         """Hide header and description to save vertical space (used in floating assistant)."""
