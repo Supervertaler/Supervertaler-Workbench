@@ -14,7 +14,7 @@ Version: 1.0.0
 
 import os
 import shutil
-from PyQt6.QtCore import QUrl, Qt, QCoreApplication
+from PyQt6.QtCore import QUrl, Qt
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, 
     QSplitter, QPushButton, QLineEdit, QComboBox,
@@ -23,55 +23,6 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile
 from PyQt6.QtGui import QPalette, QColor
-
-
-# Module-level shared profile for all SuperBrowser instances
-_shared_superbrowser_profile: QWebEngineProfile | None = None
-
-
-def get_shared_superbrowser_profile(parent=None, user_data_path=None) -> QWebEngineProfile:
-    """Get or create the single shared QWebEngineProfile for SuperBrowser."""
-    global _shared_superbrowser_profile
-    if _shared_superbrowser_profile is None:
-        _shared_superbrowser_profile = QWebEngineProfile("SuperBrowserShared", parent)
-        
-        # Set persistent storage path
-        if user_data_path:
-            storage_path = os.path.join(str(user_data_path), "workbench", "superbrowser_profiles", "shared")
-        else:
-            dev_mode_marker = os.path.join(os.path.dirname(__file__), "..", ".supervertaler.local")
-            base_folder = "user_data_private" if os.path.exists(dev_mode_marker) else "user_data"
-            storage_path = os.path.join(os.path.dirname(__file__), "..", base_folder, "superbrowser_profiles", "shared")
-        os.makedirs(storage_path, exist_ok=True)
-        
-        _clear_corrupted_cache(storage_path)
-        _shared_superbrowser_profile.setPersistentStoragePath(storage_path)
-        _shared_superbrowser_profile.setCachePath(os.path.join(storage_path, "cache"))
-        _shared_superbrowser_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
-        
-        # Register cleanup on application quit (unconditional - the first call creates the profile)
-        app = QCoreApplication.instance()
-        if app:
-            try:
-                app.aboutToQuit.disconnect(_cleanup_shared_profile)
-            except TypeError:
-                pass  # Not connected yet
-            app.aboutToQuit.connect(_cleanup_shared_profile)
-    
-    return _shared_superbrowser_profile
-
-
-def _cleanup_shared_profile():
-    """Clean up the shared profile on application quit."""
-    global _shared_superbrowser_profile
-    if _shared_superbrowser_profile is not None:
-        try:
-            _shared_superbrowser_profile.clearHttpCache()
-            _shared_superbrowser_profile.clearAllVisitedLinks()
-            _shared_superbrowser_profile.deleteLater()
-        except Exception:
-            pass
-        _shared_superbrowser_profile = None
 
 
 def _clear_corrupted_cache(storage_path: str):
@@ -147,10 +98,31 @@ class ChatColumn(QWidget):
         url_layout.addWidget(reload_btn)
         url_layout.addWidget(home_btn)
 
-        # Web view with SHARED persistent profile (single profile for all columns)
-        self.profile = get_shared_superbrowser_profile(self, self.user_data_path)
+        # Web view with persistent profile
+        # Create or use persistent profile to save cookies and session data
+        profile_name = f"superbrowser_{self.title.lower()}"
+        self.profile = QWebEngineProfile(profile_name, self)
         
-        # Create web view with this shared profile
+        # Set persistent storage path using user_data_path from parent
+        if self.user_data_path:
+            storage_path = os.path.join(str(self.user_data_path), "workbench", "superbrowser_profiles", profile_name)
+        else:
+            # Fallback to script directory if user_data_path not provided
+            dev_mode_marker = os.path.join(os.path.dirname(__file__), "..", ".supervertaler.local")
+            base_folder = "user_data_private" if os.path.exists(dev_mode_marker) else "user_data"
+            storage_path = os.path.join(os.path.dirname(__file__), "..", base_folder, "superbrowser_profiles", profile_name)
+        os.makedirs(storage_path, exist_ok=True)
+        
+        # Clear potentially corrupted cache to prevent Chromium errors
+        _clear_corrupted_cache(storage_path)
+        
+        self.profile.setPersistentStoragePath(storage_path)
+        self.profile.setCachePath(os.path.join(storage_path, "cache"))
+        
+        # Enable persistent cookies
+        self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
+        
+        # Create web view with this profile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
         from PyQt6.QtWebEngineCore import QWebEnginePage
         
@@ -189,7 +161,7 @@ class ChatColumn(QWidget):
         self.url_input.setText(url.toString())
 
     def cleanup(self):
-        """Clean up web engine resources before deletion (view/page only; profile is shared)"""
+        """Clean up web engine resources before deletion"""
         try:
             from PyQt6.QtCore import QUrl
             if hasattr(self, 'web_view'):
@@ -197,7 +169,8 @@ class ChatColumn(QWidget):
                 self.web_view.setPage(None)
                 self.web_view.setUrl(QUrl('about:blank'))
                 self.web_view.deleteLater()
-            # NOTE: Do NOT delete the shared profile here - it's managed globally
+            if hasattr(self, 'profile'):
+                self.profile.deleteLater()
         except:
             pass
 
