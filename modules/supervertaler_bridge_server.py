@@ -60,6 +60,7 @@ import os
 import secrets
 import socket
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import Future, TimeoutError as FutureTimeout
@@ -161,11 +162,43 @@ def _instance_handshake_path() -> Path:
 
 
 def _write_json_atomically(path: Path, payload: dict) -> None:
-    """Write to a temp file then rename, so a reader never sees half a file."""
+    """Write to a temp file then rename, so a reader never sees half a file.
+
+    The handshake carries the bridge bearer token, so it is created owner-only
+    (0600) rather than with the process umask.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp: Optional[Path] = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+        )
+        tmp = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+        if os.name != "nt":
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        # Windows raises PermissionError from os.replace while a reader has
+        # the destination open; retry briefly instead of losing the update.
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                tmp = None
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    except Exception:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
 
 
 def _remove_stale_instance_handshakes() -> None:
@@ -233,12 +266,12 @@ class _BridgeRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 (stdlib API name)
         try:
+            if not self._check_auth():
+                return
+
             tool = bridge_tools.POST_ROUTES.get(self.path)
             if self.path != "/v1/run-prompt" and tool is None:
                 self._send_json(404, {"ok": False, "error": "unknown endpoint"})
-                return
-
-            if not self._check_auth():
                 return
 
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -455,8 +488,7 @@ class SupervertalerBridgeServer(QObject):
         except Exception as exc:
             _log(f"failed to write instance handshake: {exc}")
 
-        _log(f"start() complete. Bridge live on http://{self._BIND_HOST}:{self._port}/ "
-             f"with token {self.token[:8]}…")
+        _log(f"start() complete. Bridge live on http://{self._BIND_HOST}:{self._port}/")
         return True
 
     def stop(self) -> None:
@@ -488,25 +520,33 @@ class SupervertalerBridgeServer(QObject):
     def _write_handshake(self) -> None:
         runtime = _runtime_dir()
         runtime.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            try:
+                os.chmod(runtime, 0o700)
+            except OSError:
+                pass
         payload = {
             "version": 1,
             "port": self._port,
             "token": self.token,
             "pid": os.getpid(),
-            "startedAt": (self._started_at or datetime.now()).isoformat(),
+            "startedAt": (self._started_at or datetime.now()).astimezone(
+                timezone.utc
+            ).isoformat(),
         }
-        path = _handshake_path()
-        # Write to a temp file then rename so readers never see a
-        # partial handshake.
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_json_atomically(_handshake_path(), payload)
 
     def _write_instance_handshake(self) -> None:
         """The handshake the Supervertaler MCP Server discovers this Workbench
         by. Field names are the ones its BridgeClient reads; ``startedAt`` is
         UTC because it compares it with the process start time, and
         ``processName`` lets it tell a live Workbench from a reused PID."""
+        if os.name != "nt":
+            try:
+                _instances_dir().mkdir(parents=True, exist_ok=True)
+                os.chmod(_instances_dir(), 0o700)
+            except OSError:
+                pass
         _write_json_atomically(_instance_handshake_path(), {
             "version": 1,
             "port": self._port,
@@ -526,12 +566,16 @@ class SupervertalerBridgeServer(QObject):
         call often: the file is rewritten only when something changed."""
         if (project_name, app_version) == (self._project_name, self._app_version):
             return
-        self._project_name, self._app_version = project_name, app_version
         if self._server is None:
+            self._project_name, self._app_version = project_name, app_version
             return
+        previous = (self._project_name, self._app_version)
+        self._project_name, self._app_version = project_name, app_version
         try:
             self._write_instance_handshake()
         except Exception as exc:
+            # Keep the old values so the next call retries the write.
+            self._project_name, self._app_version = previous
             _log(f"failed to update instance handshake: {exc}")
 
     # ── Diagnostics ───────────────────────────────────────────────────

@@ -155,6 +155,8 @@ Documentation = "https://github.com/Supervertaler/Supervertaler-Workbench/blob/m
 supervertaler = "Supervertaler:main"
 
 [project.scripts]
+# Cross-platform MCP stdio server for AI assistants (read-only bridge to Workbench).
+supervertaler-mcp = "modules.mcp_server:main"
 # Debug launcher — Windows console subsystem, terminal window visible so
 # stdout/stderr (all the [LOG] lines) are usable. Invoke via
 # `supervertaler-debug` when you need to see crashes or diagnostic output.
