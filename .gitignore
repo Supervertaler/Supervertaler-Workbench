@@ -273,3 +273,4 @@ release-body-*.md
 *.svexport.json
 *_bilingual.txt
 *_bilingual.txt.svexport.json
+Supervertaler-x86_64.AppImage
