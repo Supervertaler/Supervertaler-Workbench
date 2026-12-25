@@ -451,8 +451,22 @@ def live_instances() -> list[BridgeInstance]:
     seen_pids: set[int] = set()
     for path in sorted(instances_dir().glob("bridge-*.json")):
         inst = _read_handshake(path)
-        if inst is None or not _pid_alive(inst):
-            # Dead handshakes are pruned so the folder does not grow forever.
+        if inst is None:
+            # Unreadable/invalid handshake: fall back to the PID in the file
+            # name. Never delete a file whose PID might be alive — that could
+            # hide a running Workbench; a leftover costs nothing.
+            try:
+                pid = int(path.stem.rsplit("-", 1)[1])
+            except (ValueError, IndexError):
+                continue
+            if _pid_alive(pid):
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            continue
+        if not _pid_alive(inst):
             try:
                 path.unlink()
             except OSError:
